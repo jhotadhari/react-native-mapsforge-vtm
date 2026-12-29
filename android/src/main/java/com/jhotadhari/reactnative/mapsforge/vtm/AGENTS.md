@@ -93,6 +93,8 @@ Two **sanctioned exceptions** bypass the queue:
 - `MapFragment.onDestroy()` must tear down all `LayerManager` instances **and** `GnssManager`
   (`gnssManager.stop()`) **before** `mapView.onDestroy()`, or shared layers silently leak and the
   GNSS listener continues firing into a dead map.
+  When Android destroys the activity, the fragment's view is already gone in `onDestroy()`: use the
+  remembered `ownerView`/`ownerHandle` there, `getMapsforgeVtmView()` returns null.
 - `LayerHelper.addLayerAsync` / `removeLayerAsync` are the API — they enqueue into
   `MapMutationQueue`. The old synchronous `addLayer`/`removeLayer` methods were removed (breaking change).
 

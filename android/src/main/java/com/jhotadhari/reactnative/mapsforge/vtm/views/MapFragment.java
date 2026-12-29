@@ -45,6 +45,19 @@ public class MapFragment extends Fragment {
 
 	private CompassManager compassManager;
 
+	/**
+	 * The map view this fragment belongs to, and its id, for {@link #onDestroy()}.
+	 * When Android destroys the activity, the fragment has already lost its view
+	 * by then, and {@link #getMapsforgeVtmView()} returns null.
+	 */
+	@Nullable
+	private MapsforgeVtmView ownerView;
+	private int ownerHandle;
+
+	void setOwner( @Nullable MapsforgeVtmView view ) {
+		ownerView = view;
+		ownerHandle = view != null ? view.getId() : 0;
+	}
 
 
 	public MapView getMapView() {
@@ -58,6 +71,7 @@ public class MapFragment extends Fragment {
 
 	@Override
 	public void onViewCreated( @NonNull View view, Bundle savedInstanceState ) {
+		setOwner( getMapsforgeVtmView() );
 		createMapView( view );
 		WritableMap payload = Arguments.createMap();
 		if ( null != getMapsforgeVtmView() ) {
@@ -483,8 +497,10 @@ public class MapFragment extends Fragment {
 		// their shared layers from mapView.map().layers(). Then tear down the
 		// MapMutationQueue so pending layer mutations don't hang. Only then
 		// destroy the mapView itself.
-		MapsforgeVtmView parent = getMapsforgeVtmView();
-		int handle = parent != null ? parent.getId() : 0;
+		MapsforgeVtmView parent = ownerView;
+		int handle = ownerHandle;
+		// This may run twice: MapsforgeVtmView.destroy() calls it directly.
+		setOwner( null );
 		if ( parent != null ) {
 			com.jhotadhari.reactnative.mapsforge.vtm.layer.LayerManager.removeAll( handle );
 			// Tear down any per-frame screen-anchor callbacks while the
@@ -494,8 +510,11 @@ public class MapFragment extends Fragment {
 			}
 			com.jhotadhari.reactnative.mapsforge.vtm.MapMutationQueue.remove( handle );
 			com.jhotadhari.reactnative.mapsforge.vtm.modules.MapContainer.removeElevationReader( handle, parent.getReactContext() );
+			// The native library only exists in apps that use reanimated.
+			if ( com.jhotadhari.reactnative.mapsforge.vtm.MapPositionWriter.isAvailable() ) {
 				com.jhotadhari.reactnative.mapsforge.vtm.MapPositionWriter
 					.nativeReleaseWriter( handle );
+			}
 		}
 
 		if ( mapView != null ) {

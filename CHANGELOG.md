@@ -108,6 +108,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   and the label layer's text textures leaked as well. All of it is now released
   once the loader threads ended, for `LayerMBTilesBitmap` too. When the whole
   map is destroyed, the disk caches of its layers are closed as well.
+- **Nothing was released when Android destroyed the activity** — the cleanup of
+  the map only ran when `MapContainer` was unmounted. When the activity was
+  destroyed while the process went on, e.g. during background recording, every
+  reopening left a complete map behind: layers, disk caches, elevation tiles
+  and the activity itself.
+- **Crash on unmounting `MapContainer` in apps without
+  `react-native-reanimated`** — a native method that doesn't exist there was
+  called.
 - **Patterned path styles rendered at half the solid width** — the engine's
   `LineTexBucket` computes the extrusion width as `width / s` (`s = 4` for
   vector layers) while solid `LineBucket`s use `width / sqrt(div)` (`div = 4`),
