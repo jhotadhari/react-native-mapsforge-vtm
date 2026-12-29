@@ -1,0 +1,4 @@
+# Files ignored by Git that a new worktree needs as a copy from the main checkout. Plain paths, no wildcards.
+# Local settings only, never secrets.
+android/local.properties
+example/android/local.properties
