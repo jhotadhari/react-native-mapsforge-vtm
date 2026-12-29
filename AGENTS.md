@@ -28,7 +28,7 @@ yarn lint             # eslint over **/*.{js,ts,tsx} (flat config, eslint.config
 yarn format           # prettier . --write
 yarn test             # jest — the only test file is src/__tests__/index.test.tsx and it's a stub (it.todo); don't trust it to catch regressions
 yarn clean            # del-cli android/build example/android/build example/android/app/build lib
-yarn prepare          # bob build — builds lib/ (codegen + module + typescript) from src/, runs on install via "prepare"
+yarn prepare          # bob build — builds lib/ (codegen + module + typescript) from src/; run it after the first install, Yarn 3 doesn't
 
 yarn example start    # Metro for the example app
 yarn example android  # build & run the example app on a connected device/emulator
@@ -44,6 +44,11 @@ PRs and branch pushes do not get CI; test locally before pushing.
 Prettier config (`.prettierrc`): **tabs** (not spaces), 80 char print width, plugins
 `prettier-plugin-embed` and `prettier-plugin-multiline-arrays`. The `multilineArraysWrapThreshold: 2`
 means arrays with 2+ elements get one-element-per-line formatting.
+
+Git worktrees go to `.claude/worktrees/<name>`, which Git, ESLint, TypeScript, Prettier, Jest and Metro ignore in the
+main checkout. To set one up: copy the files listed in `.worktreeinclude` from the main checkout, then `yarn` and
+`yarn prepare`. Don't copy `node_modules/`, `build/`, `.gradle/` or `.cxx/`: they can hold absolute paths. All worktrees
+share the Git hooks, and lefthook writes the path of the checkout that was installed last into them.
 
 Dependencies already dropped (don't re-add): `simplify` (commit `39c8833`) and `savitzky-golay`
 (commit `f5ade2e`).

@@ -94,5 +94,8 @@ nitrogen/
 .yalc/
 yalc.lock
 
+# Git worktrees
+.claude/worktrees/
+
 # release-kit state file
 .release-kit-state.json
