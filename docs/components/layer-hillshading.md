@@ -12,6 +12,8 @@ format. Uses vtm's `HillshadingTileSource` and configurable shading algorithms.
 | `algorithmOptions` | `ShadingAlgorithmOptions` | defaults | Algorithm-specific parameters |
 | `enabledZoomMin` | `number` | `0` | Minimum zoom at which shading is visible |
 | `enabledZoomMax` | `number` | `22` | Maximum zoom at which shading is visible |
+| `recycleEvictedBitmaps` | `boolean` | `false` | Recycle evicted shading bitmaps right away instead of leaving their memory to the garbage collector, and share one size-limited cache between the loader threads of the layer |
+| `hgtMemoryCacheMaxMb` | `number` | `0` | Limit of that cache in MB, only together with `recycleEvictedBitmaps`. `0`: 1/10 of the Java heap limit. Bitmaps in use may exceed it for a moment |
 | `onCreate` | `(response: ResponseBase) => void` | — | Fires after the native layer is created |
 | `onRemove` | `(response: ResponseBase) => void` | — | Fires after the layer is removed |
 | `onChange` | `(response: ResponseBase) => void` | — | Fires on prop changes |
@@ -50,6 +52,12 @@ HGT files follow the SRTM naming convention: `N52E013.hgt`. The layer scans
 
 You can get HGT files at 3 arc-second resolution from
 [viewfinderpanoramas.org](https://viewfinderpanoramas.org/dem3.html).
+
+## Memory
+
+`setHillshadingMemoryDefaults({ recycleEvictedBitmaps, hgtMemoryCacheMaxMb })`
+sets the defaults of these two props for all hillshading layers of the app.
+Call it before the layers mount.
 
 ## Note: separate from MapContainer's hgtDirPath
 

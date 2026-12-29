@@ -82,7 +82,8 @@ function, with the error-handling strategy described below.
 
 | Option | Default | Description |
 |---|---|---|
-| `maxCacheCapacity` | `50` | Maximum HGT tiles held in the LRU cache during enrichment. At ~2.9 MB per SRTM3 tile this caps RAM usage at roughly 145 MB on top of the app's baseline. |
+| `maxCacheCapacity` | `50` | Upper bound for the capacity of the native tile cache during enrichment. The capacity is only raised to `min(maxCacheCapacity, batchSize + 10)`. |
+| `batchSize` | `4` | Number of 1°×1° tiles that are loaded and processed at a time. Larger batches wait less often, but keep more tiles in the cache at once. |
 | `keepCacheCapacity` | `false` | When `true` the elevated cache capacity is NOT restored to the compile-time default (10) after enrichment. Use when you expect to run enrichment again soon — keeping tiles warm avoids redundant disk reads. |
 | `onProgress` | — | Called after each window completes with the overall fraction (0–1). Suitable for driving a progress bar. |
 | `signal` | — | `AbortSignal`. When aborted, enrichment stops at the next window boundary. Coordinates enriched so far are preserved — it does not roll back. |
@@ -96,6 +97,12 @@ Mutates `coords` **in place** (sets `c[2]` on every coordinate) and returns the
 same array for chaining. Coordinates in tiles without HGT coverage (ocean,
 missing data) are left unchanged.
 
+## Replacing HGT files
+
+HGT files are memory-mapped while their tile is cached. Don't overwrite or
+truncate a file in place while the app may be reading it: that can crash the
+process. Write the new version to another file and rename it over the old one.
+
 ## How it works
 
 The function uses a windowed three-phase flow so the operation works correctly
@@ -103,10 +110,10 @@ even when the native LRU cache is smaller than the tile set:
 
 1. **Group** — coordinates are grouped by 1°×1° SRTM tile. Tiles without HGT
    coverage are filtered out via `hasDataAtPosition`.
-2. **Cache sizing** — the LRU cache is optionally raised to `maxCacheCapacity`
-   (or capped at the compile-time default of 10 if `setCacheCapacity` is absent).
-   The window size equals the effective cache capacity, guaranteeing 100%
-   cache-hit rate in the collect phase.
+2. **Cache sizing** — the LRU cache is raised to
+   `min(maxCacheCapacity, batchSize + 10)` (or capped at the compile-time default of 10 if `setCacheCapacity` is absent).
+   A window has `batchSize` tiles, so it always fits into the cache together
+   with the tiles that were there before.
 3. **Per-window loop:**
    - **Phase 1 — Trigger:** fire `getAltitudeAtPosition` for every tile in the
      window, queuing background preloads on the native `PRELOAD_EXECUTOR`.

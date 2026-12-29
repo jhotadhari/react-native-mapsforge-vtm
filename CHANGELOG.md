@@ -95,6 +95,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   while the activity is swiped away. It replaces the GNSS props of
   `MapContainer`, see *Removed*.
 
+- **`setSceneMutationTrace(enabled)`** — debug aid: logs every change of the
+  layer scene with a short stack. Off by default.
+
 ### Fixed
 
 - **Removed tile layers were never released** — removing a `LayerMapsforge`,
@@ -102,8 +105,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   its four tile loader threads running, which kept the layer's tiles and GL
   buffers in memory (about 67 MB per toggle of a mapsforge layer, measured on
   a Pixel 6 Pro) and its disk cache open. The render theme's pattern textures
-  and the label layer's text textures leaked as well. All of it is now released once the loader threads ended,
-  for `LayerMBTilesBitmap` too.
+  and the label layer's text textures leaked as well. All of it is now released
+  once the loader threads ended, for `LayerMBTilesBitmap` too. When the whole
+  map is destroyed, the disk caches of its layers are closed as well.
 - **Patterned path styles rendered at half the solid width** — the engine's
   `LineTexBucket` computes the extrusion width as `width / s` (`s = 4` for
   vector layers) while solid `LineBucket`s use `width / sqrt(div)` (`div = 4`),
@@ -130,11 +134,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - **NPE in `LayerMBTilesBitmap.removeLayer`** — `layerHelper.getLayers()` returns null
   once the map view is destroyed; the unchecked dereference threw inside the
   `@ReactMethod` during teardown (surfaced as "Exception in HostFunction" rejections).
-  The lookup is now null-guarded.
+  The module no longer does this lookup.
 - **Damaged hillshading tiles stayed in the disk cache** — a tile whose
-  shading or cache write failed was cached as if it were complete, and came
-  back with a seam or a hole on every later visit. Such tiles are no longer
-  cached. Caches written by earlier versions are kept.
+  shading or cache write threw an error was cached as if it were complete, and
+  came back with a seam or a hole on every later visit. Such tiles are no
+  longer cached. Caches written by earlier versions may contain them, so the
+  disk caches of `LayerHillshading` and `LayerMBTilesBitmap` are discarded once
+  and fill up again.
 - **Map layers were synchronized without need** — updating the coordinates of
   a `LayerPath` or moving a `Marker` no longer triggers a layer sync, and
   `useSceneBusy` no longer flickers with every GNSS position.
@@ -163,7 +169,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - **`cacheSize` is a real limit now** for the disk cache of `LayerHillshading`
   (default 64 MB) and `LayerMBTilesBitmap`. vtm ignored it and the cache grew
   without bound. The tiles not used for the longest time are deleted in the
-  background, also from caches written by earlier versions.
+  background.
 - **ElevationReader memory** — HGT tiles are now memory-mapped read-only
   (pre-faulted on the preload thread) instead of being read into
   `short[1201][1201]` via a doubling buffer ladder (~12–14 MB transient per
