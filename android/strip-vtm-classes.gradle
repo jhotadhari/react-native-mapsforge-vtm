@@ -35,6 +35,16 @@
  *       'org/oscim/renderer/bucket/LineBucket',
  *       'org/oscim/renderer/bucket/RenderBuckets',
  *   ]
+ *
+ * and for each of them the fingerprint of the original it was copied from:
+ *
+ *   ext.shadowedClassOrigins = [
+ *       'org/oscim/renderer/bucket/LineBucket': '<sha256>',
+ *       'org/oscim/renderer/bucket/RenderBuckets': '<sha256>',
+ *   ]
+ *
+ * The build fails when the bundled vtm has another version of such a class,
+ * because the app would silently run with the outdated copy.
  */
 
 // ── Parameters ─────────────────────────────────────────────────────────────
@@ -61,6 +71,8 @@ appProject.gradle.projectsEvaluated {
     // setups where the extension project may not appear in allprojects).
 
     def allShadowed = [:]
+    def origins = [:]
+    def normalize = { className -> className.toString().replace('/', '.') }
     rootProject.allprojects.each { proj ->
         logger.lifecycle("[strip-vtm]   project '{}' (dir: {})",
             proj.path, proj.projectDir.name)
@@ -68,6 +80,8 @@ appProject.gradle.projectsEvaluated {
             if (proj.ext.has('shadowedClasses')) {
                 def classes = proj.ext.shadowedClasses
                 logger.lifecycle("[strip-vtm]   '{}' shadows: {}", proj.path, classes)
+                def declared = proj.ext.has('shadowedClassOrigins') ? proj.ext.shadowedClassOrigins : [:]
+                origins[proj.name] = declared.collectEntries { k, v -> [(normalize(k)): v] }
                 classes.each { className ->
                     if (allShadowed.containsKey(className)) {
                         def existing = allShadowed[className]
@@ -106,6 +120,14 @@ appProject.gradle.projectsEvaluated {
                 try {
                     def content = buildFile.text
                     // Match: ext.shadowedClasses = [ '...', '...' ]
+                    def originMatcher = content =~
+                        /ext\.shadowedClassOrigins\s*=\s*\[([^\]]*)\]/
+                    if (originMatcher.find()) {
+                        origins[pkgDir.name] = [:]
+                        originMatcher.group(1).findAll(/'([^']+)'\s*:\s*'([^']+)'/) {
+                            origins[pkgDir.name][normalize(it[1])] = it[2]
+                        }
+                    }
                     def matcher = content =~
                         /ext\.shadowedClasses\s*=\s*\[([^\]]*)\]/
                     if (matcher.find()) {
@@ -308,6 +330,54 @@ appProject.gradle.projectsEvaluated {
             logger.warn('[strip-vtm] Cannot read {}: {}', jar.name, e.message)
         }
         return entries
+    }
+
+    // ── Compare the originals with those that were copied ─────────────────
+    // Only for the vendored JAR: it is the vtm that every extension runs with.
+
+    def fingerprint = { File jar, String className ->
+        def basePath = className.replace('.', '/')
+        def digest = java.security.MessageDigest.getInstance('SHA-256')
+        def found = false
+        new java.util.zip.ZipFile(jar).withCloseable { zf ->
+            zf.entries().collect { it.name }.findAll {
+                it == basePath + '.class' ||
+                    it.startsWith(basePath + '\$') && it.endsWith('.class')
+            }.sort().each { name ->
+                found = true
+                digest.update(name.getBytes('UTF-8'))
+                digest.update(zf.getInputStream(zf.getEntry(name)).bytes)
+            }
+        }
+        return found ? digest.digest().encodeHex().toString() : null
+    }
+
+    if (vendoredVtmJar != null) {
+        // After a crashed build the JAR is still stripped, the backup is complete.
+        def backup = new File(vendoredVtmJar.parentFile, vendoredVtmJar.name + '.orig')
+        def original = backup.exists() ? backup : vendoredVtmJar
+        def outdated = []
+        allShadowed.each { className, info ->
+            def expected = origins[info._project]?.get(normalize(className))
+            def actual = fingerprint(original, className)
+            if (expected == null) {
+                logger.warn("[strip-vtm] WARNING: '{}' replaces '{}' without declaring the " +
+                    "original in ext.shadowedClassOrigins, now '{}' — not checked",
+                    info._project, className, actual)
+            } else if (expected != actual) {
+                outdated.add("  ${className}\n" +
+                    "    replaced by:   ${info._project}\n" +
+                    "    copied from:   ${expected}\n" +
+                    "    bundled vtm:   ${actual ?: 'has no such class'}")
+            }
+        }
+        if (!outdated.isEmpty()) {
+            throw new GradleException('[strip-vtm] OUTDATED copies of vtm classes. ' +
+                "They were made from another version than the one in ${vendoredVtmJar.parentFile.name}:\n" +
+                outdated.join('\n') + '\n' +
+                'Update the extension to a version for this wrapper. If you maintain it: bring the ' +
+                'changes of vtm into the copy, then set the new value in ext.shadowedClassOrigins.')
+        }
     }
 
     // ── Patch helper ──────────────────────────────────────────────────────

@@ -449,7 +449,16 @@ ext.shadowedClasses = [
     'org.oscim.renderer.bucket.LineBucket',
     'org.oscim.renderer.bucket.RenderBuckets',
 ]
+// The originals they were copied from
+ext.shadowedClassOrigins = [
+    'org.oscim.renderer.bucket.LineBucket': '646a4431d5858852d3899d654e51392a6e6cbc2276f1d84cc2f2fb82ea3da9bb',
+    'org.oscim.renderer.bucket.RenderBuckets': '581bbb69672c76c82edd65a73dfd0e064fb6714fc43ba596fb121eda6c4f40c5',
+]
 ```
+
+When the bundled vtm has another version of such a class, the build fails and
+names it, with the new value. Compare the class with your copy before you change
+the value. Without `shadowedClassOrigins` there is only a warning.
 
 **In the app's `android/app/build.gradle`**, apply the stripping script once:
 
@@ -477,7 +486,7 @@ It uses a three-pronged approach, all scoped to the current build:
    first. When no vendored JAR is present (older releases), the script
    falls back to resolving the vtm artifact by coordinates and patching
    the Gradle cache copy plus any transform-cache duplicates. See
-   `android/libs/vtm-master-cda63605/README.md` for how the vendored jars are built.
+   `android/libs/vtm-terrain-0355fe3a/README.md` for how the vendored jars are built.
 
 2. **Configuration-time source exclusion** — the script excludes shadowed
    `.java` source files from the core library's compilation using Gradle's
@@ -511,14 +520,18 @@ message listing the conflict.
 **App with no extensions:** The `apply from:` line is optional — the script is a
 no-op when no `ext.shadowedClasses` are found.
 
-**Compiling against vtm:** vtm has no published artifacts since 0.31.0, so
-extensions declare their compile-time vtm dependency against JitPack
-`com.github.mapsforge.vtm:vtm:0.29.0`. Always use `compileOnly`: the core
-library provides the runtime classes and native libraries from its vendored
-JARs, and with `implementation` or `runtimeOnly` the app gets vtm twice and
-fails with duplicate classes. Of the bucket classes, only `TextBucket` changed
-between 0.29.0 and the vendored version, so shadowed copies of the others
-(`LineBucket`, `RenderBuckets`, …) are compatible.
+**Compiling against vtm:** use the JARs of the core library, so that the
+extension is compiled against the vtm it runs with:
+
+```groovy
+compileOnly fileTree(
+    dir: new File(project(':react-native-mapsforge-vtm').projectDir, 'libs'),
+    include: '**/*.jar', exclude: '**/*-natives-*.jar')
+```
+
+Always `compileOnly`: with `implementation` or `runtimeOnly` the app gets vtm
+twice and fails with duplicate classes. Published artifacts exist only up to
+0.31.0 and lack what the bundled version adds.
 
 ## TurboModule spec pattern
 
