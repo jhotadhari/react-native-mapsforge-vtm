@@ -2,9 +2,11 @@ package com.jhotadhari.reactnative.mapsforge.vtm.hillshading;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
 
 import org.junit.Before;
 import org.junit.Test;
@@ -158,6 +160,40 @@ public class RefCountedBitmapCacheTest {
 		assertNull( l );
 		// The empty entry stays as a cheap negative cache (like upstream), but holds no lease and no bytes.
 		assertEquals( 0, c.totalBytes() );
+	}
+
+	/** Like mapsforge's LazyFuture after an error: the first get() throws, later ones return null. */
+	private static Future<HillshadingBitmap> failing() {
+		return new Future<HillshadingBitmap>() {
+			private boolean done = false;
+			public boolean cancel( boolean b ) { return false; }
+			public boolean isCancelled() { return false; }
+			public boolean isDone() { return done; }
+			public HillshadingBitmap get() {
+				if ( done ) {
+					return null;
+				}
+				done = true;
+				throw new OutOfMemoryError( "test" );
+			}
+			public HillshadingBitmap get( long t, TimeUnit u ) { return get(); }
+		};
+	}
+
+	@Test
+	public void failedCalculation_isRetriedAndNotKept() throws Exception {
+		RefCountedBitmapCache<String> c = cache( 1, 10, 1000 );
+		try {
+			c.acquire( "a", key -> failing(), 10 );
+			fail( "must not look like missing data" );
+		} catch ( OutOfMemoryError expected ) {
+		}
+		assertEquals( 0, c.entryCount() );
+
+		RefCountedBitmapCache.Lease lease = c.acquire( "a", factory( 10 ), 10 );
+		assertNotNull( lease );
+		lease.close();
+		assertEquals( 10, c.totalBytes() );
 	}
 
 	@Test

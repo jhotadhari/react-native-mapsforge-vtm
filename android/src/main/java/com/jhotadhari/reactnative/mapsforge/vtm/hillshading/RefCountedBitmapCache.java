@@ -79,6 +79,7 @@ public final class RefCountedBitmapCache<K> {
 		boolean recycled = false;
 		long accountedBytes = 0;
 		HillshadingBitmap bitmap = null;
+		Throwable failure = null;
 
 		Entry( K key, Future<HillshadingBitmap> future ) {
 			this.key = key;
@@ -105,7 +106,8 @@ public final class RefCountedBitmapCache<K> {
 
 	/**
 	 * @return a lease on the (possibly freshly calculated) bitmap, or null if the future yielded no bitmap.
-	 * Blocks while the bitmap is being calculated.
+	 * Blocks while the bitmap is being calculated. A failed calculation throws, for everybody who
+	 * waits for it, and is not kept: the next call calculates again.
 	 */
 	public Lease acquire( K key, FutureFactory<K> factory, long estimateBytes ) throws InterruptedException, ExecutionException {
 		final Entry<K> entry;
@@ -126,10 +128,21 @@ public final class RefCountedBitmapCache<K> {
 				recycleAll( evictFor( estimateBytes ) );
 			}
 
-			final HillshadingBitmap bitmap = entry.future.get();
+			final HillshadingBitmap bitmap;
+			try {
+				bitmap = entry.future.get();
+			} catch ( ExecutionException | RuntimeException | Error e ) {
+				dropFailed( entry, e );
+				throw e;
+			}
 
 			final List<HillshadingBitmap> toRecycle;
 			synchronized ( lock ) {
+				if ( null == bitmap && null != entry.failure ) {
+					// Failed for another caller first. mapsforge's future yields null from then on,
+					// which would look like an area without data.
+					throw new ExecutionException( entry.failure );
+				}
 				if ( null != bitmap ) {
 					entry.bitmap = bitmap;
 					if ( ! entry.sized && ! entry.removed ) {
@@ -156,6 +169,16 @@ public final class RefCountedBitmapCache<K> {
 		} finally {
 			if ( ! handedOut ) {
 				release( entry );
+			}
+		}
+	}
+
+	private void dropFailed( Entry<K> entry, Throwable failure ) {
+		synchronized ( lock ) {
+			entry.failure = failure;
+			if ( ! entry.removed ) {
+				map.remove( entry.key );
+				markRemoved( entry, new ArrayList<>() );
 			}
 		}
 	}
