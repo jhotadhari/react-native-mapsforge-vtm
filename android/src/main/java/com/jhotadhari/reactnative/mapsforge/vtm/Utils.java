@@ -12,6 +12,7 @@ import androidx.annotation.Nullable;
 import androidx.documentfile.provider.DocumentFile;
 import androidx.fragment.app.FragmentActivity;
 
+import com.facebook.react.bridge.Arguments;
 import com.facebook.react.bridge.Promise;
 import com.facebook.react.bridge.ReactApplicationContext;
 import com.facebook.react.bridge.ReactContext;
@@ -305,7 +306,7 @@ public class Utils {
 	 * @return WritableArray
 	 */
 	public static WritableArray positionToWritableArray( double lng, double lat, Double alt ) {
-		WritableArray position = new WritableNativeArray();
+		WritableArray position = Arguments.createArray();
 		position.pushDouble( lng );
 		position.pushDouble( lat );
 		if ( null != alt ) {
