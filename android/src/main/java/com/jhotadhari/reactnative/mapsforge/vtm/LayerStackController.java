@@ -370,13 +370,36 @@ public class LayerStackController {
 		}
 	}
 
-	/** Clears all registry + self-check state (map teardown). UI-thread only. */
+	/**
+	 * Clears all registry + self-check state (map teardown). UI-thread only.
+	 *
+	 * <p>The map detaches the layers that are still on it when it is destroyed,
+	 * right after this. Only their disk caches are ours to close.
+	 */
 	public void clear() {
 		mapDestroyed = true;
+		for ( Layer layer : knownLayers.values() ) {
+			if ( layer instanceof TileLayer ) {
+				guarded( () -> disposeDiskCache( (TileLayer) layer ) );
+			}
+		}
 		knownLayers.clear();
 		previouslyReorderedUuids.clear();
 		lastVerifyResult = null;
 		lastLoggedMismatch = null;
+	}
+
+	/**
+	 * Releases a layer that was created but never got on a map, e.g. because the
+	 * map was destroyed in between. Its loader threads already run, but never
+	 * had anything to load. Any thread.
+	 */
+	static void discard( @NonNull Layer layer ) {
+		if ( !( layer instanceof TileLayer ) ) {
+			return;
+		}
+		guarded( layer::onDetach );
+		guarded( () -> disposeDiskCache( (TileLayer) layer ) );
 	}
 
 	// ── Internal helpers ────────────────────────────────────────────────
@@ -460,7 +483,11 @@ public class LayerStackController {
 		}
 		// Closes the tile source.
 		guarded( tileLayer::onDetach );
-		// The disk cache is ours, vtm doesn't close it.
+		disposeDiskCache( tileLayer );
+	}
+
+	/** The disk cache is ours, vtm doesn't close it. Safe while loaders still run. */
+	private static void disposeDiskCache( @NonNull TileLayer tileLayer ) {
 		TileSource tileSource = tileLayer.getTileSource();
 		ITileCache tileCache = tileSource != null ? tileSource.tileCache : null;
 		if ( tileCache instanceof SizeLimitedTileCache ) {

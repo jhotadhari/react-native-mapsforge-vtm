@@ -255,6 +255,36 @@ public class LayerStackControllerTest {
 	}
 
 	@Test
+	public void clear_closesDiskCachesOfLayersStillOnTheMap() {
+		TileLayer layer = addToStack("l1", mock(TileLayer.class));
+		TileSource tileSource = mock(TileSource.class);
+		SizeLimitedTileCache cache = mock(SizeLimitedTileCache.class);
+		tileSource.tileCache = cache;
+		when(layer.getTileSource()).thenReturn(tileSource);
+
+		controller.clear();
+
+		verify(cache, times(1)).dispose();
+		// The map detaches its own layers right after.
+		verify(layer, never()).onDetach();
+	}
+
+	@Test
+	public void discard_releasesTileLayerThatNeverGotOnTheMap() {
+		TileLayer layer = mock(TileLayer.class);
+		TileSource tileSource = mock(TileSource.class);
+		SizeLimitedTileCache cache = mock(SizeLimitedTileCache.class);
+		tileSource.tileCache = cache;
+		when(layer.getTileSource()).thenReturn(tileSource);
+
+		LayerStackController.discard(layer);
+
+		InOrder order = inOrder(layer, cache);
+		order.verify(layer).onDetach();
+		order.verify(cache).dispose();
+	}
+
+	@Test
 	public void applyPlan_reorderDoesNotReleaseLayers() {
 		TileLayer l1 = addToStack("l1", mock(TileLayer.class));
 		TileLayer l2 = addToStack("l2", mock(TileLayer.class));

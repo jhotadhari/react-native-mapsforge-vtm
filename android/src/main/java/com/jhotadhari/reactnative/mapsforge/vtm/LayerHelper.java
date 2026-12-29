@@ -133,6 +133,7 @@ public class LayerHelper {
 			// Activity/map is being destroyed. Log quietly; the JS side
 			// swallows "Unable to find mapView" rejections.
 			Log.d("ReactNative", "LayerHelper.addLayerAsync: map view not found (teardown)");
+			LayerStackController.discard(layer);
 			CompletableFuture<String> f = new CompletableFuture<>();
 			f.completeExceptionally(new RuntimeException("Unable to find mapView"));
 			return f;

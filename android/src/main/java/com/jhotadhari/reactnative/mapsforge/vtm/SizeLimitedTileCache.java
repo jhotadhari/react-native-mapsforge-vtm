@@ -13,14 +13,13 @@
  * a far-over-budget cache OOM'd the native allocator on device, and doing it
  * on the save path caused 600 ms tile-loader contention).
  *
- * Initialization (schema v1->v2 migration, index, seed) also runs on the
- * background thread; until it finishes, reads miss and writes are skipped.
+ * Initialization (open, index, seed) also runs on the background thread;
+ * until it finishes, reads miss and writes are skipped.
  *
  * All SQL errors are swallowed and logged: a tile cache must never break or
  * storm the tile pipeline.
  *
- * Local, opt-in replacement: wired in Utils.buildTileCache. Delete this
- * class once an upstream vtm release implements the same limit.
+ * Local replacement: wired in Utils.buildTileCache. Delete this class once an upstream vtm release implements the same limit.
  */
 package com.jhotadhari.reactnative.mapsforge.vtm;
 
@@ -40,8 +39,10 @@ import org.oscim.tiling.ITileCache;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.io.RandomAccessFile;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -52,7 +53,7 @@ public class SizeLimitedTileCache implements ITileCache {
 	/** Max rows the trimmer examines per pass; it stops early once under budget. */
 	private static final int EVICT_BATCH = 16;
 
-	/** Sleep between trimmer passes while over budget (also yields I/O). */
+	/** Pause between trimmer passes while over budget (also yields I/O). */
 	private static final long TRIM_SLEEP_MS = 250;
 
 	class CacheTileReader implements TileReader {
@@ -169,12 +170,13 @@ public class SizeLimitedTileCache implements ITileCache {
 	}
 
 	/**
-	 * Runs on the worker thread: opens the database (schema migration),
-	 * creates the eviction index, seeds the running total, then hands over.
+	 * Runs on the worker thread: opens the database (discarding one of an
+	 * older version), creates the eviction index, seeds the running total, then hands over.
 	 */
 	private void initialize(Context context, String dbPath) {
 		try {
 			long t0 = System.currentTimeMillis();
+			deleteIfOutdated(new File(dbPath));
 			dbHelper = new SQLiteHelper(context, dbPath);
 			if (Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.JELLY_BEAN)
 				dbHelper.setWriteAheadLoggingEnabled(true);
@@ -221,30 +223,69 @@ public class SizeLimitedTileCache implements ITileCache {
 	}
 
 	/**
+	 * Deletes a cache written by an older version of this library. Dropping its
+	 * table would do too, but SQLite then writes all freed pages to the journal
+	 * first, i.e. a gigabyte-sized cache needs another gigabyte for a moment.
+	 */
+	static void deleteIfOutdated(File file) {
+		final int version;
+		try (RandomAccessFile in = new RandomAccessFile(file, "r")) {
+			// PRAGMA user_version in the database header, big-endian.
+			in.seek(60);
+			version = in.readInt();
+		} catch (IOException e) {
+			// No cache yet, or not readable: opening it will tell.
+			return;
+		}
+		if (version > 0 && version < DATABASE_VERSION) {
+			Log.i(TAG, "discarding " + file + " of version " + version);
+			SQLiteDatabase.deleteDatabase(file);
+		}
+	}
+
+	/** Caller must hold dbLock. */
+	private boolean isOverBudgetLocked() {
+		return database != null && maxCacheBytes > 0 && totalBytes > maxCacheBytes;
+	}
+
+	/**
 	 * Runs on the worker thread after init: while over budget, evict one
-	 * bounded chunk per pass, then sleep. Never on the caller thread.
+	 * bounded chunk per pass, then pause. Under budget it waits until
+	 * saveTile or setCacheSize notifies. Never on the caller thread.
 	 */
 	private void trimLoop() {
+		// Nothing could be evicted: only try again after the next notify.
+		boolean stuck = false;
 		while (!closed) {
-			if (ready && maxCacheBytes > 0) {
-				synchronized (dbLock) {
-					if (database != null && totalBytes > maxCacheBytes) {
-						try {
-							final long before = totalBytes;
-							evictOldestLocked(EVICT_BATCH);
-							evictCount++;
-							Log.i(TAG, "trim pass " + evictCount + " freed=" + (before - totalBytes)
-								+ " total=" + totalBytes + " budget=" + maxCacheBytes);
-						} catch (SQLiteException e) {
-							Log.e(TAG, "eviction failed: " + e);
-						}
-					}
-				}
-			}
 			try {
+				synchronized (dbLock) {
+					while (!closed && (stuck || !isOverBudgetLocked())) {
+						dbLock.wait();
+						stuck = false;
+					}
+					if (closed)
+						return;
+					stuck = !trimPassLocked();
+				}
 				Thread.sleep(TRIM_SLEEP_MS);
 			} catch (InterruptedException ignored) {
+				// dispose(): closed is set.
 			}
+		}
+	}
+
+	/** Caller must hold dbLock. Returns true if anything was evicted. */
+	private boolean trimPassLocked() {
+		try {
+			final long before = totalBytes;
+			final boolean evicted = evictOldestLocked(EVICT_BATCH);
+			evictCount++;
+			Log.d(TAG, "trim pass " + evictCount + " freed=" + (before - totalBytes)
+				+ " total=" + totalBytes + " budget=" + maxCacheBytes);
+			return evicted;
+		} catch (SQLiteException e) {
+			Log.e(TAG, "eviction failed: " + e);
+			return false;
 		}
 	}
 
@@ -267,12 +308,13 @@ public class SizeLimitedTileCache implements ITileCache {
 	static final String COLUMN_SIZE = "size";
 	static final String COLUMN_DATA = "data";
 
-	class SQLiteHelper extends SQLiteOpenHelper {
+	// v1: vtm's own TileCache, used up to 0.10.0. v2 was never released.
+	// Older caches are discarded, not migrated: they may contain damaged tiles
+	// from before the hillshading "incomplete shading reported as success" fix,
+	// which would be served from disk forever.
+	private static final int DATABASE_VERSION = 3;
 
-		// v3: no schema change. The bump discards caches written before the
-		// hillshading "incomplete shading reported as success" fix, which
-		// persisted half-shaded tiles that were then served from disk forever.
-		private static final int DATABASE_VERSION = 3;
+	class SQLiteHelper extends SQLiteOpenHelper {
 
 		private static final String TILE_SCHEMA =
 			"CREATE TABLE "
@@ -297,14 +339,7 @@ public class SizeLimitedTileCache implements ITileCache {
 
 		@Override
 		public void onUpgrade(SQLiteDatabase db, int oldVersion, int newVersion) {
-			if (oldVersion < 2) {
-				// v1 -> v2: add the size column and backfill it from the blob
-				// length so existing caches keep their tiles (vtm's TileCache
-				// drops the table on any upgrade).
-				db.execSQL("ALTER TABLE " + TABLE_NAME + " ADD COLUMN " + COLUMN_SIZE + " LONG NOT NULL DEFAULT 0");
-				db.execSQL("UPDATE " + TABLE_NAME + " SET " + COLUMN_SIZE + " = length(" + COLUMN_DATA + ")");
-				return;
-			}
+			// Fallback, see deleteIfOutdated().
 			db.execSQL("DROP TABLE IF EXISTS " + TABLE_NAME);
 			onCreate(db);
 		}
@@ -352,6 +387,8 @@ public class SizeLimitedTileCache implements ITileCache {
 				}
 
 				totalBytes = totalBytes - oldSize + bytes.length;
+				if (isOverBudgetLocked())
+					dbLock.notifyAll();
 
 				saveCount++;
 				if ((saveCount & 127) == 0)
@@ -436,7 +473,10 @@ public class SizeLimitedTileCache implements ITileCache {
 				}
 			}
 		} else {
-			maxCacheBytes = size;
+			synchronized (dbLock) {
+				maxCacheBytes = size;
+				dbLock.notifyAll();
+			}
 			Log.i(TAG, "cacheSize set to " + size + " bytes");
 		}
 	}

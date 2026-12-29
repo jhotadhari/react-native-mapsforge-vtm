@@ -99,6 +99,8 @@ Two **sanctioned exceptions** bypass the queue:
 - vtm's `Layers.remove()` does NOT call `onDetach()`. `LayerStackController.releaseLayer()` does, for
   every permanently removed tile/label layer: signal the loader threads (UI thread), await them
   (`LayerRelease` thread), then clear tiles, theme textures, detach, dispose the disk cache (UI thread).
+  On map teardown vtm detaches the layers itself, and `LayerStackController.clear()` disposes their disk
+  caches. A layer that never got on the map goes through `LayerStackController.discard()`.
   Don't detach in the modules, and never for a remove + re-add (reorder): a detached tile layer is dead.
 
 **Read-only / non-layers-mutating on the native-modules thread:**
@@ -183,7 +185,7 @@ a **different** tile cancels the prior, a **same** tile leaves the timer running
 **`hasDataFor(lng, lat)`:** true if the tile index contains the coordinate — fast, thread-safe, no
 I/O. Exposed to JS as `hasDataAtPosition`.
 
-Native additions supporting elevation enrichment: `isTileCached(lng, lat)` (direct `LruCache.get()`,
+Native additions supporting elevation enrichment: `isTileCached(lng, lat)` (direct `HgtTileCache` lookup,
 never preloads) and `setCacheCapacity(int maxTiles)` (`HgtTileCache.resize()`).
 
 ## On-disk tile cache (`SizeLimitedTileCache`)
@@ -195,12 +197,12 @@ whose `setCacheSize` is a stub (only clears on 0, otherwise unlimited — upstre
 
 - `setCacheSize(long bytes)` is reused in place: `<= 0` clears (matching vtm's stub), `> 0` sets the
   byte budget; `buildTileCache` passes `cacheSize` (MB) as `cacheSize * 1024 * 1024` bytes.
-- **Init runs on a dedicated worker thread** (open + schema v1→v2 migration + `last_access` index +
-  `SUM(size)` seed): the caller thread (native modules queue) must never block on a gigabyte-scale
-  migration. Until ready, reads miss and writes are skipped; on failure the cache is disabled
+- **Init runs on a dedicated worker thread** (open + `last_access` index +
+  `SUM(size)` seed): the caller thread (native modules queue) must never block on a
+  gigabyte-scale cache. Until ready, reads miss and writes are skipped; on failure the cache is disabled
   gracefully (all SQL failures are swallowed and logged — a tile cache must never break the tile
   pipeline).
-- **Enforcement is a background trimmer**: a daemon loop wakes while over budget and evicts the
+- **Enforcement is a background trimmer**: a daemon thread waits until the cache is over budget and evicts the
   least-recently-accessed rows, stopping each pass as soon as the total drops under budget.
   Field-learned constraints: eager full pruning at `setCacheSize` OOM'd the native allocator
   (1.6 GB → 100 MB in one go), per-save eviction caused ~600 ms tile-loader contention, and a
@@ -209,8 +211,9 @@ whose `setCacheSize` is a stub (only clears on 0, otherwise unlimited — upstre
   hold the cache just under the limit.
 - An index on `last_access` (`idx_tiles_last_access`, created at init) keeps the
   eviction SELECT from full-sorting the table.
-- Schema v2 adds a `size` column, backfilled with `length(data)` on upgrade so existing caches keep
-  their tiles; `last_access` is maintained on put and on read (true LRU); the running total is
+- Caches of older versions (v1: vtm's `TileCache`, up to 0.10.0) are deleted, not migrated: they may
+  contain damaged hillshading tiles (`deleteIfOutdated`).
+- The `size` column holds the length of `data`; `last_access` is maintained on put and on read (true LRU); the running total is
   seeded with `SELECT SUM(size)` at open. `INSERT OR REPLACE` fixes the stock cache's
   PK-conflict throw on re-put.
 - The cache dir is `{cacheDirBase}/{cacheDirChild}`; straymap derives `cacheDirChild` per layer
