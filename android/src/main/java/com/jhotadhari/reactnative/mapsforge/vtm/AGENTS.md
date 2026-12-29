@@ -216,9 +216,8 @@ whose `setCacheSize` is a stub (only clears on 0, otherwise unlimited — upstre
 - The cache dir is `{cacheDirBase}/{cacheDirChild}`; straymap derives `cacheDirChild` per layer
   config and reports the size in its CacheManager/CacheControl.
 
-Delete this class once an upstream vtm release implements the same limit (see the plan under
-`/home/jhotadhari/.opencode/plan/map-upstream/`), and point `buildTileCache` back at vtm's
-`TileCache` with the upstream API.
+Delete this class once an upstream vtm release implements the same limit, and point `buildTileCache`
+back at vtm's `TileCache` with the upstream API.
 
 ## GNSS position streams
 

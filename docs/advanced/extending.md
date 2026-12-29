@@ -465,9 +465,9 @@ It uses a three-pronged approach, all scoped to the current build:
 1. **JAR patching** — the `stripShadowedVtmClasses` task removes the
    matching `.class` entries (including inner classes and multi-release JAR
    copies under `META-INF/versions/`) from the vtm JAR with `zip -d`.
-   Since vtm 0.31.0 the JAR is **vendored** inside the core library
+   Since version 0.11.0 the JAR is **vendored** inside the core library
    (`node_modules/react-native-mapsforge-vtm/android/libs/vtm-<version>/` —
-   vtm 0.31.0 has no published artifacts). The vendored JAR is patched at
+   vtm has no published artifacts since 0.31.0). The vendored JAR is patched at
    **configuration time** (inside `projectsEvaluated`, before AGP
    fingerprints the file inputs of `desugar<variant>FileDependencies` and
    `mergeExtDex<variant>`), with a `.orig` backup that `buildFinished`
@@ -477,7 +477,7 @@ It uses a three-pronged approach, all scoped to the current build:
    first. When no vendored JAR is present (older releases), the script
    falls back to resolving the vtm artifact by coordinates and patching
    the Gradle cache copy plus any transform-cache duplicates. See
-   `android/libs/vtm-0.31.0/README.md` for how the vendored jars are built.
+   `android/libs/vtm-master-cda63605/README.md` for how the vendored jars are built.
 
 2. **Configuration-time source exclusion** — the script excludes shadowed
    `.java` source files from the core library's compilation using Gradle's
@@ -511,13 +511,14 @@ message listing the conflict.
 **App with no extensions:** The `apply from:` line is optional — the script is a
 no-op when no `ext.shadowedClasses` are found.
 
-**Compiling shadowed classes:** vtm 0.31.0 has no published artifacts, so
+**Compiling against vtm:** vtm has no published artifacts since 0.31.0, so
 extensions declare their compile-time vtm dependency against JitPack
-`com.github.mapsforge.vtm:vtm:0.29.0` (`compileOnly` — the runtime classes
-are provided by the vendored 0.31.0 JAR via the core library). 0.31.0 only
-changed `TextBucket`/`CanvasAdapter`, so shadowed bucket APIs
-(`LineBucket`, `RenderBuckets`, …) are compatible; expect a version-mismatch
-warning from the strip script, which is harmless in this case.
+`com.github.mapsforge.vtm:vtm:0.29.0`. Always use `compileOnly`: the core
+library provides the runtime classes and native libraries from its vendored
+JARs, and with `implementation` or `runtimeOnly` the app gets vtm twice and
+fails with duplicate classes. Of the bucket classes, only `TextBucket` changed
+between 0.29.0 and the vendored version, so shadowed copies of the others
+(`LineBucket`, `RenderBuckets`, …) are compatible.
 
 ## TurboModule spec pattern
 

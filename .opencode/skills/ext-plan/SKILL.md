@@ -428,12 +428,11 @@ dependencies {
   compileOnly project(':react-native-mapsforge-vtm')
 
   // vtm — compile-time only (compileOnly does not pull transitive deps).
-  // vtm 0.31.0 has no published artifacts (jitpack build broken, Maven
+  // vtm has no published artifacts since 0.31.0 (jitpack build broken, Maven
   // publishing disabled) — it ships VENDORED inside the parent library and
-  // is provided at runtime.  Compile against jitpack 0.29.0 instead:
-  // 0.31.0 only changed TextBucket/CanvasAdapter, so the shadowed bucket
-  // APIs (LineBucket, RenderBuckets, ...) are compatible.  The strip script
-  // logs a version-mismatch warning for this — harmless here.
+  // is provided at runtime.  Compile against jitpack 0.29.0 instead: of the
+  // bucket classes only TextBucket changed since then, so shadowed copies of
+  // the others (LineBucket, RenderBuckets, ...) are compatible.
   compileOnly 'com.github.mapsforge.vtm:vtm:0.29.0'
   compileOnly 'com.github.mapsforge.vtm:vtm-android:0.29.0'
 
@@ -452,11 +451,12 @@ are provided by the consuming app's dependency on the core library. If the exten
 bundles them (via `implementation`), the app ends up with two copies of the same
 classes on its classpath, causing `Duplicate class` build errors.
 
-**Why vtm-android + natives:** The extension compiles against vtm's Android-specific
+**Why vtm-android:** The extension compiles against vtm's Android-specific
 classes (`MapView`, `Layer`, `GLViewport`, etc.). These aren't pulled transitively
 via `compileOnly project(':react-native-mapsforge-vtm')`, so the extension must
-declare them directly. The `runtimeOnly` native libraries ensure the vtm native
-`.so` files are available at runtime on all architectures.
+declare them directly. Never add them as `implementation`, nor the `natives-*`
+artifacts as `runtimeOnly`: the parent library ships both, and the app would get
+vtm twice.
 
 ### Phase G — Fix duplicate React
 
