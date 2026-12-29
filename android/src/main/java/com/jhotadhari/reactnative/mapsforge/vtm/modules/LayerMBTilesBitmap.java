@@ -1,5 +1,7 @@
 package com.jhotadhari.reactnative.mapsforge.vtm.modules;
 
+import android.util.Log;
+
 import androidx.annotation.NonNull;
 
 import com.facebook.react.bridge.Promise;
@@ -10,6 +12,7 @@ import com.facebook.react.bridge.WritableMap;
 import com.facebook.react.bridge.WritableNativeArray;
 import com.facebook.react.bridge.WritableNativeMap;
 import com.facebook.react.module.annotations.ReactModule;
+import com.jhotadhari.reactnative.mapsforge.vtm.LayerHelper;
 import com.jhotadhari.reactnative.mapsforge.vtm.LayerZoomBoundsHelper;
 import com.jhotadhari.reactnative.mapsforge.vtm.NativeLayerMBTilesBitmapSpec;
 import com.jhotadhari.reactnative.mapsforge.vtm.Utils;
@@ -21,7 +24,6 @@ import org.oscim.android.tiling.source.mbtiles.MBTilesTileSource;
 import org.oscim.backend.canvas.Color;
 import org.oscim.core.BoundingBox;
 import org.oscim.core.MapPosition;
-import org.oscim.layers.Layer;
 import org.oscim.layers.tile.bitmap.BitmapTileLayer;
 import org.oscim.tiling.ITileCache;
 
@@ -101,6 +103,7 @@ public class LayerMBTilesBitmap extends NativeLayerMBTilesBitmapSpec {
 			);
 
 			// Cache MUST be set before the tile source is attached to a TileLayer.
+			Log.i( "SizeLimitedTileCache", "LayerMBTilesBitmap.createLayer cacheSize=" + cacheSize + " child=" + cacheDirChild );
 			ITileCache tileCache = Utils.buildTileCache(
 				getCurrentActivity(), getReactApplicationContext(),
 				cacheSize, cacheDirBase, cacheDirChild,
@@ -172,23 +175,32 @@ public class LayerMBTilesBitmap extends NativeLayerMBTilesBitmapSpec {
 
 	@Override
 	public void removeLayer( ReadableMap params, Promise promise ) {
-		if ( Utils.rMapHasKey( params, "uuid" ) && Utils.rMapHasKey( params, "nativeNodeHandle" ) ) {
-			// Teardown race: getLayers() returns null once the map view
-			// is destroyed. Guard before dereferencing — this used to
-			// NPE here (Map.get on a null reference) during destroy.
-			Map<String, Layer> layers = layerHelper.getLayers( params.getInt( "nativeNodeHandle" ) );
-			if ( null != layers ) {
-				Layer layer = layers.get( params.getString( "uuid" ) );
-				if ( layer instanceof BitmapTileLayer ) {
-					// Layers().remove() only detaches the layer from the map's list, it doesn't call
-					// onDetach() (that only happens on a full map/Layers destroy) -- so close the
-					// underlying MBTiles SQLite connection explicitly here, otherwise it leaks every time
-					// this layer is torn down and recreated (e.g. on mapFile/transparentColor change).
-					( (BitmapTileLayer) layer ).onDetach();
-				}
-			}
-		}
+		// LayerStackController releases the layer, incl. the MBTiles SQLite connection.
 		layerHelper.removeLayerResolving( params, promise );
+	}
+
+	@Override
+	public void pruneTileMemoryCache( ReadableMap params, Promise promise ) {
+		try {
+			if ( ! Utils.rMapHasKey( params, "nativeNodeHandle" ) || ! Utils.rMapHasKey( params, "uuid" ) || ! Utils.rMapHasKey( params, "maxTiles" ) ) {
+				Utils.promiseReject( promise, "Undefined nativeNodeHandle, uuid, or maxTiles" ); return;
+			}
+			LayerHelper.pruneTileMemoryCache( params.getInt( "nativeNodeHandle" ), params.getString( "uuid" ), params.getInt( "maxTiles" ), promise );
+		} catch ( Exception e ) {
+			Utils.promiseReject( promise, e.getMessage() );
+		}
+	}
+
+	@Override
+	public void clearTileMemoryCache( ReadableMap params, Promise promise ) {
+		try {
+			if ( ! Utils.rMapHasKey( params, "nativeNodeHandle" ) || ! Utils.rMapHasKey( params, "uuid" ) ) {
+				Utils.promiseReject( promise, "Undefined nativeNodeHandle or uuid" ); return;
+			}
+			LayerHelper.clearTileMemoryCache( params.getInt( "nativeNodeHandle" ), params.getString( "uuid" ), promise );
+		} catch ( Exception e ) {
+			Utils.promiseReject( promise, e.getMessage() );
+		}
 	}
 
 	@Override

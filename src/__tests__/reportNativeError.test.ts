@@ -32,6 +32,15 @@ describe('isMapViewGoneError', () => {
 		).toBe(true);
 	});
 
+	it('matches a map fragment that is already gone', () => {
+		expect(
+			isMapViewGoneError({
+				code: 'error',
+				userInfo: { errorMsg: 'Unable to find mapFragment' },
+			})
+		).toBe(true);
+	});
+
 	it('matches a shapeless rejection (no userInfo, no message)', () => {
 		expect(
 			isMapViewGoneError({ code: 'error', nativeStackAndroid: [] })

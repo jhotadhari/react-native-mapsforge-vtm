@@ -354,6 +354,50 @@ public class MapContainer extends NativeMapContainerSpec {
 		}
 	}
 
+	@Override
+	public void pruneTileMemoryCache( ReadableMap params, Promise promise ) {
+		try {
+			if ( ! Utils.rMapHasKey( params, "nativeNodeHandle" ) || ! Utils.rMapHasKey( params, "maxTiles" ) ) {
+				Utils.promiseReject( promise, "Undefined nativeNodeHandle or maxTiles" ); return;
+			}
+
+			MapView mapView = Utils.getMapView( getReactApplicationContext(), params.getInt( "nativeNodeHandle" ) );
+			if ( null == mapView ) {
+				Utils.promiseRejectMapViewGone( promise ); return;
+			}
+
+			// Map.pruneTileMemoryCache posts to the map/main thread when
+			// called from a background thread.
+			mapView.map().pruneTileMemoryCache( params.getInt( "maxTiles" ) );
+			promise.resolve( null );
+		} catch ( Exception e ) {
+			e.printStackTrace();
+			Utils.promiseReject( promise, e.getMessage() );
+		}
+	}
+
+	@Override
+	public void clearTileMemoryCache( ReadableMap params, Promise promise ) {
+		try {
+			if ( ! Utils.rMapHasKey( params, "nativeNodeHandle" ) ) {
+				Utils.promiseReject( promise, "Undefined nativeNodeHandle" ); return;
+			}
+
+			MapView mapView = Utils.getMapView( getReactApplicationContext(), params.getInt( "nativeNodeHandle" ) );
+			if ( null == mapView ) {
+				Utils.promiseRejectMapViewGone( promise ); return;
+			}
+
+			// Map.clearTileMemoryCache posts to the map/main thread when
+			// called from a background thread.
+			mapView.map().clearTileMemoryCache();
+			promise.resolve( null );
+		} catch ( Exception e ) {
+			e.printStackTrace();
+			Utils.promiseReject( promise, e.getMessage() );
+		}
+	}
+
 
 	@Override
 	public void setHgtDirPath( ReadableMap params, Promise promise ) {
@@ -479,6 +523,47 @@ public class MapContainer extends NativeMapContainerSpec {
 				Utils.promiseReject( promise, e.getMessage() );
 			}
 		}
+
+	@Override
+	public void setNativeBufferPoolLimit( ReadableMap params, Promise promise ) {
+		try {
+			if ( ! Utils.rMapHasKey( params, "maxBytes" ) ) {
+				Utils.promiseReject( promise, "Undefined maxBytes" ); return;
+			}
+			// Static, thread-safe setter; enforced on the GL thread at frame end.
+			org.oscim.renderer.MapRenderer.setMaxPooledBufferBytes( params.getInt( "maxBytes" ) );
+			promise.resolve( null );
+		} catch ( Exception e ) {
+			Utils.promiseReject( promise, e.getMessage() );
+		}
+	}
+
+	@Override
+	public void setHillshadingMemoryDefaults( ReadableMap params, Promise promise ) {
+		try {
+			// Process-wide defaults, read when a hillshading layer is created.
+			if ( Utils.rMapHasKey( params, "recycleEvictedBitmaps" ) ) {
+				com.jhotadhari.reactnative.mapsforge.vtm.hillshading.HillshadingMemory.setDefaultRecycleEvictedBitmaps( params.getBoolean( "recycleEvictedBitmaps" ) );
+			}
+			if ( Utils.rMapHasKey( params, "hgtMemoryCacheMaxMb" ) ) {
+				com.jhotadhari.reactnative.mapsforge.vtm.hillshading.HillshadingMemory.setDefaultCacheMaxBytes( (long) ( params.getDouble( "hgtMemoryCacheMaxMb" ) * 1000 * 1000 ) );
+			}
+			promise.resolve( null );
+		} catch ( Exception e ) {
+			Utils.promiseReject( promise, e.getMessage() );
+		}
+	}
+
+	@Override
+	public void trimNativeBufferPool( Promise promise ) {
+		try {
+			// Flag consumed at the end of the next rendered frame (GL thread).
+			org.oscim.renderer.MapRenderer.trimNativeBufferPool();
+			promise.resolve( null );
+		} catch ( Exception e ) {
+			Utils.promiseReject( promise, e.getMessage() );
+		}
+	}
 	@Override
 	public void enumerateAnchors( ReadableMap params, Promise promise ) {
 		UiThreadUtil.runOnUiThread( () -> enumerateAnchorsOnUiThread( params, promise ) );

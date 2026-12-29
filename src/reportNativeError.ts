@@ -1,6 +1,6 @@
 import type { ErrorBase } from './types';
 
-const MAP_VIEW_GONE = /Unable to find mapView/;
+const MAP_VIEW_GONE = /Unable to find map(View|Fragment)/;
 
 /**
  * True when a command failed because the map view was torn down while JS

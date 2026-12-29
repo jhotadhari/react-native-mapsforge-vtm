@@ -18,6 +18,9 @@ CanvasAdapterModule.setLineScale(2.0);
 
 // Set the global symbol scale factor
 CanvasAdapterModule.setSymbolScale(1.2);
+
+// Turn vtm's text label packing fix off (on by default)
+CanvasAdapterModule.setCorrectTextPacking(false);
 ```
 
 All methods are synchronous — they call into vtm's static `CanvasAdapter`
@@ -30,6 +33,10 @@ fields directly. No `nativeNodeHandle` is needed.
 | `textScale` | Font size of labels on `LayerMapsforge` (when labels are enabled) |
 | `lineScale` | Width of roads, paths, and other line features |
 | `symbolScale` | Size of map symbols (POI icons, etc.) |
+
+`setCorrectTextPacking` controls vtm's fix for text labels that are cut off at
+the bottom. It may need an extra texture and draw call, and is enabled by
+default.
 
 ## Use cases
 

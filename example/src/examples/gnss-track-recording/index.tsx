@@ -10,6 +10,7 @@ import {
 	type FC,
 } from 'react';
 import {
+	DeviceEventEmitter,
 	PermissionsAndroid,
 	Platform,
 	ScrollView,
@@ -19,6 +20,7 @@ import {
 	Button,
 } from 'react-native';
 import {
+	GnssModule,
 	LayerBitmapTile,
 	LayerMarker,
 	LayerScalebar,
@@ -193,13 +195,22 @@ const ExampleComponent: FC<{
 	const [recording, setRecording] = useState(false);
 	const [positions, setPositions] = useState<GnssPosition[]>([]);
 
-	const handleGnssPosition = useCallback(
-		(e: { nativeEvent: GnssPosition }) => {
-			const pos = e.nativeEvent;
-			setPositions((prev) => [...prev.slice(-99), pos]);
-		},
-		[]
-	);
+	// The GNSS listener belongs to the application, not to the map view:
+	// start it while recording, stop it on stop and on unmount.
+	useEffect(() => {
+		if (!recording) return;
+		const subscription = DeviceEventEmitter.addListener(
+			'onGnssPosition',
+			(pos: GnssPosition) => {
+				setPositions((prev) => [...prev.slice(-99), pos]);
+			}
+		);
+		GnssModule.setFilter(gnssFilter);
+		return () => {
+			GnssModule.setFilter(null);
+			subscription.remove();
+		};
+	}, [recording]);
 
 	const permRequestedRef = useRef(false);
 	const [permError, setPermError] = useState<string | null>(null);
@@ -208,15 +219,12 @@ const ExampleComponent: FC<{
 		// Reset any previous permission error
 		setPermError(null);
 
-		setRecording((prev) => {
-			if (prev) {
-				// Stopping — clear immediately
-				setPositions([]);
-				return false;
-			}
-			// Not yet recording — will start after permission check
-			return prev;
-		});
+		if (recording) {
+			// Stopping — clear immediately
+			setPositions([]);
+			setRecording(false);
+			return;
+		}
 
 		// Request runtime permission on Android 6+
 		if (Platform.OS === 'android' && !permRequestedRef.current) {
@@ -248,7 +256,7 @@ const ExampleComponent: FC<{
 
 		// Start recording
 		setRecording(true);
-	}, []);
+	}, [recording]);
 
 	const latestPosition = positions[positions.length - 1] ?? null;
 	const latestCoord: Position | null = latestPosition
@@ -279,8 +287,6 @@ const ExampleComponent: FC<{
 					height={height}
 					center={[13.405, 52.52]}
 					zoomLevel={14}
-					gnssFilter={recording ? gnssFilter : null}
-					onGnssPosition={recording ? handleGnssPosition : undefined}
 					onMapUpdate={handleMapUpdate}
 					onPause={handleMapEvent.onPause}
 					onResume={handleMapEvent.onResume}

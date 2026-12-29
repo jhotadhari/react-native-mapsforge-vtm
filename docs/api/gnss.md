@@ -14,7 +14,8 @@ recording work. Two streams are emitted as device events:
   gated natively by `minDistanceMeters` + `minTimeSec` + `minAccuracyMeters`.
 
 ```tsx
-import GnssModule, {
+import {
+  GnssModule,
   type GnssFilterNativeProps,
   type GnssPosition,
 } from 'react-native-mapsforge-vtm';
@@ -25,7 +26,8 @@ import GnssModule, {
 ```tsx
 import { useEffect, useState } from 'react';
 import { DeviceEventEmitter } from 'react-native';
-import GnssModule, {
+import {
+  GnssModule,
   type GnssFilterNativeProps,
   type GnssPosition,
 } from 'react-native-mapsforge-vtm';

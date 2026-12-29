@@ -3,10 +3,16 @@ package com.jhotadhari.reactnative.mapsforge.vtm;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
+import org.mockito.InOrder;
 import org.oscim.android.MapView;
 import org.oscim.layers.Layer;
+import org.oscim.layers.tile.TileLayer;
+import org.oscim.layers.tile.vector.labeling.LabelLayer;
 import org.oscim.map.Layers;
 import org.oscim.map.Map;
+import org.oscim.renderer.BucketRenderer;
+import org.oscim.renderer.bucket.LineBucket;
+import org.oscim.tiling.TileSource;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.Config;
 
@@ -25,7 +31,10 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doNothing;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -49,6 +58,8 @@ public class LayerStackControllerTest {
 	private Layers mockLayers;
 	private List<Layer> backingList;
 	private LayerStackController controller;
+	/** Release steps waiting for loader threads, run by finishReleases(). */
+	private List<Runnable> awaitTasks;
 
 	@Before
 	public void setUp() {
@@ -76,7 +87,8 @@ public class LayerStackControllerTest {
 		doNothing().when(mockMap).updateMap();
 		doNothing().when(mockMap).updateMap(false);
 
-		controller = new LayerStackController(mockMapView);
+		awaitTasks = new ArrayList<>();
+		controller = new LayerStackController(mockMapView, awaitTasks::add, Runnable::run);
 	}
 
 	/** Registers a layer and adds it to the backing list (as the flush does). */
@@ -142,6 +154,147 @@ public class LayerStackControllerTest {
 		controller.removeLayerSync("l1");
 		assertEquals(0, backingList.size());
 		assertNull(controller.getLayer("l1"));
+	}
+
+	// -----------------------------------------------------------------------
+	// Releasing removed layers
+	// -----------------------------------------------------------------------
+
+	private void finishReleases() {
+		for (Runnable task : awaitTasks) {
+			task.run();
+		}
+		awaitTasks.clear();
+	}
+
+	private <T extends Layer> T addToStack(String uuid, T layer) {
+		backingList.add(layer);
+		controller.register(layer, uuid);
+		return layer;
+	}
+
+	@Test
+	public void removeAll_releasesRemovedTileLayerOnly() {
+		TileLayer removed = addToStack("l1", mock(TileLayer.class));
+		TileLayer kept = addToStack("l2", mock(TileLayer.class));
+		TileSource tileSource = mock(TileSource.class);
+		SizeLimitedTileCache cache = mock(SizeLimitedTileCache.class);
+		tileSource.tileCache = cache;
+		when(removed.getTileSource()).thenReturn(tileSource);
+
+		controller.removeAll(new HashSet<>(Arrays.asList("l1")));
+		// Nothing is cleared while loader threads may still run.
+		verify(removed, never()).clearTileMemoryCache();
+		finishReleases();
+
+		// Off the map first, then tiles back to the pools, then detach.
+		InOrder order = inOrder(mockLayers, removed, cache);
+		order.verify(mockLayers).remove(0);
+		order.verify(removed).clearTileMemoryCache();
+		order.verify(removed).onDetach();
+		order.verify(cache).dispose();
+		verify(kept, never()).clearTileMemoryCache();
+		verify(kept, never()).onDetach();
+	}
+
+	@Test
+	public void removeAll_detachesLabelLayer() {
+		LabelLayer labels = addToStack("l1", mock(LabelLayer.class));
+		controller.removeAll(new HashSet<>(Arrays.asList("l1")));
+		verify(labels, times(1)).onDetach();
+	}
+
+	@Test
+	public void removeAll_clearsLabelBucketsOnGlThread() {
+		LabelLayer labels = addToStack("l1", mock(LabelLayer.class));
+		BucketRenderer renderer = new BucketRenderer();
+		renderer.buckets.set(new LineBucket(0));
+		when(labels.getRenderer()).thenReturn(renderer);
+		List<Runnable> glEvents = new ArrayList<>();
+		doAnswer(inv -> glEvents.add(inv.getArgument(0))).when(mockMapView).queueEvent(any(Runnable.class));
+
+		controller.removeAll(new HashSet<>(Arrays.asList("l1")));
+
+		assertNotNull("not before the GL thread runs it", renderer.buckets.get());
+		assertEquals(1, glEvents.size());
+		glEvents.get(0).run();
+		assertNull(renderer.buckets.get());
+	}
+
+	@Test
+	public void removeAll_failingReleaseDoesNotAffectOtherLayers() {
+		TileLayer failing = addToStack("l1", mock(TileLayer.class));
+		TileLayer other = addToStack("l2", mock(TileLayer.class));
+		doThrow(new IllegalStateException("test")).when(failing).clearTileMemoryCache();
+
+		controller.removeAll(new HashSet<>(Arrays.asList("l1", "l2")));
+		finishReleases();
+
+		assertEquals(0, backingList.size());
+		verify(failing, times(1)).onDetach();
+		verify(other, times(1)).onDetach();
+	}
+
+	@Test
+	public void removeLayerSync_releasesTileLayer() {
+		TileLayer layer = addToStack("l1", mock(TileLayer.class));
+		controller.removeLayerSync("l1");
+		finishReleases();
+		verify(layer, times(1)).clearTileMemoryCache();
+		verify(layer, times(1)).onDetach();
+	}
+
+	@Test
+	public void release_afterMapDestroyDoesNotTouchGlPools() {
+		TileLayer layer = addToStack("l1", mock(TileLayer.class));
+		controller.removeAll(new HashSet<>(Arrays.asList("l1")));
+		controller.clear();
+		finishReleases();
+		verify(layer, never()).clearTileMemoryCache();
+		verify(layer, times(1)).onDetach();
+	}
+
+	@Test
+	public void clear_closesDiskCachesOfLayersStillOnTheMap() {
+		TileLayer layer = addToStack("l1", mock(TileLayer.class));
+		TileSource tileSource = mock(TileSource.class);
+		SizeLimitedTileCache cache = mock(SizeLimitedTileCache.class);
+		tileSource.tileCache = cache;
+		when(layer.getTileSource()).thenReturn(tileSource);
+
+		controller.clear();
+
+		verify(cache, times(1)).dispose();
+		// The map detaches its own layers right after.
+		verify(layer, never()).onDetach();
+	}
+
+	@Test
+	public void discard_releasesTileLayerThatNeverGotOnTheMap() {
+		TileLayer layer = mock(TileLayer.class);
+		TileSource tileSource = mock(TileSource.class);
+		SizeLimitedTileCache cache = mock(SizeLimitedTileCache.class);
+		tileSource.tileCache = cache;
+		when(layer.getTileSource()).thenReturn(tileSource);
+
+		LayerStackController.discard(layer);
+
+		InOrder order = inOrder(layer, cache);
+		order.verify(layer).onDetach();
+		order.verify(cache).dispose();
+	}
+
+	@Test
+	public void applyPlan_reorderDoesNotReleaseLayers() {
+		TileLayer l1 = addToStack("l1", mock(TileLayer.class));
+		TileLayer l2 = addToStack("l2", mock(TileLayer.class));
+
+		controller.applyPlan(Arrays.asList("l2", "l1"));
+
+		assertEquals(Arrays.asList("l2", "l1"), appliedUuids());
+		assertEquals(0, awaitTasks.size());
+		verify(l1, never()).onDetach();
+		verify(l2, never()).onDetach();
 	}
 
 	// -----------------------------------------------------------------------

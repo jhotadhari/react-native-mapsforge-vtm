@@ -93,8 +93,17 @@ Two **sanctioned exceptions** bypass the queue:
 - `MapFragment.onDestroy()` must tear down all `LayerManager` instances **and** `GnssManager`
   (`gnssManager.stop()`) **before** `mapView.onDestroy()`, or shared layers silently leak and the
   GNSS listener continues firing into a dead map.
+  When Android destroys the activity, the fragment's view is already gone in `onDestroy()`: use the
+  remembered `ownerView`/`ownerHandle` there, `getMapsforgeVtmView()` returns null.
 - `LayerHelper.addLayerAsync` / `removeLayerAsync` are the API — they enqueue into
   `MapMutationQueue`. The old synchronous `addLayer`/`removeLayer` methods were removed (breaking change).
+
+- vtm's `Layers.remove()` does NOT call `onDetach()`. `LayerStackController.releaseLayer()` does, for
+  every permanently removed tile/label layer: signal the loader threads (UI thread), await them
+  (`LayerRelease` thread), then clear tiles, theme textures, detach, dispose the disk cache (UI thread).
+  On map teardown vtm detaches the layers itself, and `LayerStackController.clear()` disposes their disk
+  caches. A layer that never got on the map goes through `LayerStackController.discard()`.
+  Don't detach in the modules, and never for a remove + re-add (reorder): a detached tile layer is dead.
 
 **Read-only / non-layers-mutating on the native-modules thread:**
 - `LayerHelper.getLayer()` / `getLayers()` — reads `MapMutationQueue.getKnownLayers()` (ConcurrentHashMap).
@@ -149,12 +158,25 @@ being created in the first place — see the root `AGENTS.md`.
 ## ElevationReader
 
 Provides elevation lookups from `.hgt` DEM files, with a two-level cache: an in-memory `dataCache`
-(`LruCache`) and a filename index (`fileIndex`, built once at construction). Three executors/threads:
+(`HgtTileCache`) and a filename index (`fileIndex`, built once at construction).
+
+**Tile storage:** tiles are read-only memory-mapped (`MappedHgtGrid`, `FileChannel.map` +
+`MappedByteBuffer.load()` on the preload thread) → ~0 Java heap per tile. `DemFileFS` and
+`content://` files (`DemFileAndroidContent`, via `ContentResolver.openFileDescriptor` + the fd's
+channel; needs a seekable fd) are mapped; the `File`/`Uri`/resolver are reached by reflection on
+mapsforge's protected fields (lookup failure → fallback). Unmappable files fall back to one
+exact-size read into a flat `short[]` (`ArrayHgtGrid`). `HgtGrid`/`MappedHgtGrid`/`ArrayHgtGrid`/
+`HgtInterpolator`/`HgtTileCache` are pure Java (no Android deps, host-JVM testable).
+`HgtTileCache` caps the tile **count** (`CACHE_MAX_TILES`=10, `setCacheCapacity`) and, separately,
+the Java heap of array-fallback tiles (12 MB; mapped tiles are charged 1 KB). The preload task
+catches `OutOfMemoryError` (treated as a miss; evicts the older half of the cache).
+
+Three executors/threads:
 
 | Thread | Role |
 |---|---|
 | **Render thread** (vtm GL, 60fps) | `MapFragment.getResponseBase()` calls `getElevation(lng, lat, 100)` (100ms-debounced overload — never blocks on I/O). |
-| **`PRELOAD_EXECUTOR`** (4-thread fixed pool) | Immediate `preload()` (2.9MB `.hgt` reads), used by the JS `getAltitudeAtPosition` API (delay=0). |
+| **`PRELOAD_EXECUTOR`** (single thread, shared by all readers) | Immediate `preload()` (map + pre-fault a `.hgt`), used by the JS `getAltitudeAtPosition` API (delay=0). |
 | **`DELAYED_PRELOAD_EXECUTOR`** (single-thread scheduled) | Debounced preloads from the render hot-path. |
 
 **Debounced preload (single-slot):** `schedulePreload()` holds at most one pending delayed preload;
@@ -165,8 +187,42 @@ a **different** tile cancels the prior, a **same** tile leaves the timer running
 **`hasDataFor(lng, lat)`:** true if the tile index contains the coordinate — fast, thread-safe, no
 I/O. Exposed to JS as `hasDataAtPosition`.
 
-Native additions supporting elevation enrichment: `isTileCached(lng, lat)` (direct `LruCache.get()`,
-never preloads) and `setCacheCapacity(int maxTiles)` (`LruCache.resize()`).
+Native additions supporting elevation enrichment: `isTileCached(lng, lat)` (direct `HgtTileCache` lookup,
+never preloads) and `setCacheCapacity(int maxTiles)` (`HgtTileCache.resize()`).
+
+## On-disk tile cache (`SizeLimitedTileCache`)
+
+`Utils.buildTileCache` builds the SQLite on-disk tile cache for the two layers that support one
+(`LayerHillshading`, `LayerMBTilesBitmap`; the only two `buildTileCache` callers). It uses a local
+**`SizeLimitedTileCache`** — a size-enforcing replacement for vtm's `org.oscim.android.cache.TileCache`,
+whose `setCacheSize` is a stub (only clears on 0, otherwise unlimited — upstream discussion #1212).
+
+- `setCacheSize(long bytes)` is reused in place: `<= 0` clears (matching vtm's stub), `> 0` sets the
+  byte budget; `buildTileCache` passes `cacheSize` (MB) as `cacheSize * 1024 * 1024` bytes.
+- **Init runs on a dedicated worker thread** (open + `last_access` index +
+  `SUM(size)` seed): the caller thread (native modules queue) must never block on a
+  gigabyte-scale cache. Until ready, reads miss and writes are skipped; on failure the cache is disabled
+  gracefully (all SQL failures are swallowed and logged — a tile cache must never break the tile
+  pipeline).
+- **Enforcement is a background trimmer**: a daemon thread waits until the cache is over budget and evicts the
+  least-recently-accessed rows, stopping each pass as soon as the total drops under budget.
+  Field-learned constraints: eager full pruning at `setCacheSize` OOM'd the native allocator
+  (1.6 GB → 100 MB in one go), per-save eviction caused ~600 ms tile-loader contention, and a
+  fixed 256-row batch emptied a ~50 MB cache in one pass (only a few hundred rows fit at that
+  size) — the "cache clears itself" bug. Small passes (16 candidates) with a stop-at-budget check
+  hold the cache just under the limit.
+- An index on `last_access` (`idx_tiles_last_access`, created at init) keeps the
+  eviction SELECT from full-sorting the table.
+- Caches of older versions (v1: vtm's `TileCache`, up to 0.10.0) are deleted, not migrated: they may
+  contain damaged hillshading tiles (`deleteIfOutdated`).
+- The `size` column holds the length of `data`; `last_access` is maintained on put and on read (true LRU); the running total is
+  seeded with `SELECT SUM(size)` at open. `INSERT OR REPLACE` fixes the stock cache's
+  PK-conflict throw on re-put.
+- The cache dir is `{cacheDirBase}/{cacheDirChild}`; straymap derives `cacheDirChild` per layer
+  config and reports the size in its CacheManager/CacheControl.
+
+Delete this class once an upstream vtm release implements the same limit, and point `buildTileCache`
+back at vtm's `TileCache` with the upstream API.
 
 ## GNSS position streams
 

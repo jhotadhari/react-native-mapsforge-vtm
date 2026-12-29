@@ -168,7 +168,7 @@ shared base types: `ResponseBase`, `ErrorBase`, `ErrorWithErrorMsg`, `Position`)
 `createMapHandle(nativeNodeHandle)` (`src/compose/createMapHandle.ts`) is a **non-hook factory** that
 builds the imperative map-control + elevation API object from a concrete view tag, so non-React code
 (Redux thunks, services) can control the map. The returned object is **flat**; the Camera / Animation /
-Bounds / Elevation groupings below are conceptual:
+Bounds / Elevation / Tile memory groupings below are conceptual:
 
 ```
 createMapHandle(handle)
@@ -176,8 +176,9 @@ createMapHandle(handle)
   │            setBearing/rotateTo, resetNorth, resetNorthPitch, setRoll
   ├── Animation: easeTo, flyTo          (animateTo is an internal helper, not exposed)
   ├── Bounds:   fitBounds/setBounds, flyToBounds, panInsideBounds, panInside
-  └── Elevation: getAltitudeAtPosition, hasDataAtPosition, isTileCached,
-                 setCacheCapacity, getAltitudeAtPositionRetry
+  ├── Elevation: getAltitudeAtPosition, hasDataAtPosition, isTileCached,
+  │              setCacheCapacity, getAltitudeAtPositionRetry
+  └── Tile memory: pruneTileMemoryCache, clearTileMemoryCache
 ```
 
 `useMap` (`src/compose/useMap.ts`) delegates to `createMapHandle` and adds only `getDebugLayerDump()`
@@ -197,7 +198,7 @@ interpolation). Mutates the input array in place and returns it.
 `hasDataAtPosition` (catches → `false`), `isTileCached?` (catches → `false`, never preloads),
 `setCacheCapacity?` (**throws**).
 
-**`EnrichCoordinatesOptions`:** `maxCacheCapacity` (default 50), `keepCacheCapacity`,
+**`EnrichCoordinatesOptions`:** `maxCacheCapacity` (default 50), `batchSize` (default 4), `keepCacheCapacity`,
 `onProgress`, `signal` (AbortSignal), `fallbackElevation`, `interpolateMissing`
 (default `false`), `interpolateMaxGapMeters` (default `Infinity`). With
 `interpolateMissing`, coordinates that received the fallback (no-data tiles, void
