@@ -6,11 +6,13 @@ import android.content.UriPermission;
 import android.content.res.Resources;
 import android.net.Uri;
 import android.util.DisplayMetrics;
+import android.util.Log;
 
 import androidx.annotation.Nullable;
 import androidx.documentfile.provider.DocumentFile;
 import androidx.fragment.app.FragmentActivity;
 
+import com.facebook.react.bridge.Arguments;
 import com.facebook.react.bridge.Promise;
 import com.facebook.react.bridge.ReactApplicationContext;
 import com.facebook.react.bridge.ReactContext;
@@ -29,7 +31,6 @@ import org.mapsforge.map.layer.hills.DemFolder;
 import org.mapsforge.map.layer.hills.DemFolderFS;
 
 import org.oscim.android.MapView;
-import org.oscim.android.cache.TileCache;
 import org.oscim.tiling.ITileCache;
 
 import java.io.File;
@@ -161,11 +162,11 @@ public class Utils {
 	 * on-disk tile cache. vtm requires the cache to be set on a TileSource before that source is
 	 * attached to a TileLayer.
 	 *
-	 * @param activity      Current Activity, needed by vtm's TileCache constructor. Null is a real,
+	 * @param activity      Current Activity, needed by SizeLimitedTileCache's constructor. Null is a real,
 	 *                      reachable case (e.g. an Activity recreation/destruction race) -- callers
 	 *                      already catch exceptions generically and reject the promise with the
 	 *                      message, so this throws rather than silently skipping the cache or NPEing
-	 *                      inside TileCache's own constructor.
+	 *                      inside SizeLimitedTileCache's own constructor.
 	 * @param cacheSize     Cache size in mb. 0 or less disables caching (returns null).
 	 * @param cacheDirBase  Empty string is handled by getCacheDirParent.
 	 * @param cacheDirChild Empty string falls back to dbname.
@@ -182,6 +183,7 @@ public class Utils {
 		String dbname
 	) {
 		if ( cacheSize <= 0 ) {
+			Log.i( "SizeLimitedTileCache", "buildTileCache: cacheSize " + cacheSize + " <= 0, no disk cache" );
 			return null;
 		}
 		if ( null == activity ) {
@@ -190,8 +192,10 @@ public class Utils {
 		File cacheDirParent = getCacheDirParent( cacheDirBase, reactContext );
 		String resolvedCacheDirChild = ! cacheDirChild.isEmpty() ? cacheDirChild : dbname;
 		File cacheDirectory = new File( cacheDirParent, resolvedCacheDirChild );
-		ITileCache tileCache = new TileCache( activity, cacheDirectory.toString(), dbname );
-		tileCache.setCacheSize( (long) cacheSize * ( 1 << 10 ) );
+		// Local size-enforcing replacement for vtm's TileCache (whose setCacheSize
+		// is a no-op apart from clear-on-0, see upstream discussion #1212).
+		ITileCache tileCache = new SizeLimitedTileCache( activity, cacheDirectory.toString(), dbname );
+		tileCache.setCacheSize( (long) cacheSize * 1024 * 1024 );
 		return tileCache;
 	}
 
@@ -208,6 +212,37 @@ public class Utils {
 			// Graceful fallback when WritableNativeMap is unavailable
 			// (e.g., in Robolectric tests without native library support).
 			promise.reject( "error", errorMsg != null ? errorMsg : "Unknown error" );
+		}
+	}
+
+	/**
+	 * Rejects the given promise with an error derived from a throwable: its
+	 * message when present, its class name otherwise — a null message must
+	 * never degrade into a misleading generic error.
+	 */
+	public static void promiseReject( Promise promise, Throwable throwable ) {
+		String errorMsg = throwable.getMessage() != null
+			? throwable.getMessage()
+			: throwable.getClass().getName();
+		promiseReject( promise, errorMsg );
+	}
+
+	/**
+	 * Rejects the given promise when the map view is gone — a teardown
+	 * race, not a bug: JS dispatches layer/map commands while the
+	 * Activity/map is being destroyed.  Rejects with code
+	 * "MAP_VIEW_GONE" so the JS side (reportNativeError) can swallow it
+	 * silently instead of spamming console.error / LogBox toasts.
+	 */
+	public static void promiseRejectMapViewGone( Promise promise ) {
+		Log.d( "ReactNative", "Skipping map command: map view not found (teardown)" );
+		try {
+			WritableMap error = new WritableNativeMap();
+			error.putString( "errorMsg", "Unable to find mapView" );
+			promise.reject( "MAP_VIEW_GONE", error );
+		} catch ( Throwable t ) {
+			// Graceful fallback when WritableNativeMap is unavailable.
+			promise.reject( "MAP_VIEW_GONE", "Unable to find mapView" );
 		}
 	}
 
@@ -271,7 +306,7 @@ public class Utils {
 	 * @return WritableArray
 	 */
 	public static WritableArray positionToWritableArray( double lng, double lat, Double alt ) {
-		WritableArray position = new WritableNativeArray();
+		WritableArray position = Arguments.createArray();
 		position.pushDouble( lng );
 		position.pushDouble( lat );
 		if ( null != alt ) {

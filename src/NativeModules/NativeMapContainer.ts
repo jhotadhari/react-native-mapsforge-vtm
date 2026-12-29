@@ -32,6 +32,7 @@ export interface ModuleParams {
 	maxRoll: Double;
 	emitsMapUpdateEvents: null | boolean;
 	emitsHardwareKeyUp: ReadonlyArray<string>;
+	compassEnabled: boolean;
 	tileSize?: Double;
 	density?: Double;
 }
@@ -70,6 +71,24 @@ export interface AnimateToParams {
 }
 
 export interface GetPositionParams {
+	nativeNodeHandle: Int32;
+}
+
+export interface SetNativeBufferPoolLimitParams {
+	maxBytes: Int32;
+}
+
+export interface SetHillshadingMemoryDefaultsParams {
+	recycleEvictedBitmaps?: boolean;
+	hgtMemoryCacheMaxMb?: Double;
+}
+
+export interface PruneTileMemoryCacheParams {
+	nativeNodeHandle: Int32;
+	maxTiles: Int32;
+}
+
+export interface ClearTileMemoryCacheParams {
 	nativeNodeHandle: Int32;
 }
 
@@ -168,6 +187,18 @@ export interface Spec extends TurboModule {
 	): Promise<EnumerateAnchorsResponse>;
 	animateTo(params: AnimateToParams): Promise<void>;
 	getPosition(params: GetPositionParams): Promise<GetPositionResponse>;
+	/**
+	 * Prune the in-memory tile caches of all tile layers to at most
+	 * maxTiles tiles per layer. Tiles farthest from the current map
+	 * position are evicted first. On-disk caches (mapsforge files,
+	 * mbtiles, hillshading, downloaded raster tiles) are untouched.
+	 */
+	pruneTileMemoryCache(params: PruneTileMemoryCacheParams): Promise<void>;
+	/**
+	 * Clear the in-memory tile caches of all tile layers (bitmaps and
+	 * GL resources). On-disk caches are untouched.
+	 */
+	clearTileMemoryCache(params: ClearTileMemoryCacheParams): Promise<void>;
 	triggerEvent(params: TriggerParams): void;
 	setHgtDirPath(params: SetHgtDirPathParams): Promise<void>;
 	getAltitudeAtPosition(
@@ -181,6 +212,30 @@ export interface Spec extends TurboModule {
 	isTileCached(params: IsTileCachedParams): Promise<IsTileCachedResponse>;
 
 	setCacheCapacity(params: SetCacheCapacityParams): Promise<void>;
+
+	/**
+	 * Process-wide (all maps): cap the bytes vtm's NativeBufferPool keeps
+	 * pooled between frames. On Android direct buffers live on the Java
+	 * heap; the pool is peak-hold by default (unlimited). Negative → 0.
+	 */
+	setNativeBufferPoolLimit(
+		params: SetNativeBufferPoolLimitParams
+	): Promise<void>;
+
+	/**
+	 * Process-wide defaults for the opt-in hillshading HGT bitmap memory
+	 * handling (see LayerHillshading recycleEvictedBitmaps /
+	 * hgtMemoryCacheMaxMb). Read when a hillshading layer is created.
+	 */
+	setHillshadingMemoryDefaults(
+		params: SetHillshadingMemoryDefaultsParams
+	): Promise<void>;
+
+	/**
+	 * Process-wide: release all pooled (unused) native buffers at the end
+	 * of the next rendered frame (GL thread).
+	 */
+	trimNativeBufferPool(): Promise<void>;
 
 	/**
 	 * Returns a JSON dump of all layers currently on the map, including both

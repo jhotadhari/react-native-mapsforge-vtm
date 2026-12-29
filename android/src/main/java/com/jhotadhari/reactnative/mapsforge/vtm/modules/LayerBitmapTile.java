@@ -6,6 +6,7 @@ import com.facebook.react.bridge.Promise;
 import com.facebook.react.bridge.ReactApplicationContext;
 import com.facebook.react.bridge.ReadableMap;
 import com.facebook.react.module.annotations.ReactModule;
+import com.jhotadhari.reactnative.mapsforge.vtm.LayerHelper;
 import com.jhotadhari.reactnative.mapsforge.vtm.LayerZoomBoundsHelper;
 import com.jhotadhari.reactnative.mapsforge.vtm.NativeLayerBitmapTileSpec;
 import com.jhotadhari.reactnative.mapsforge.vtm.Utils;
@@ -66,7 +67,7 @@ public class LayerBitmapTile extends NativeLayerBitmapTileSpec {
 
 			MapView mapView = Utils.getMapView( getReactApplicationContext(), params.getInt( "nativeNodeHandle" ) );
 			if ( null == mapView ) {
-				Utils.promiseReject( promise,"Unable to find mapView" ); return;
+				Utils.promiseRejectMapViewGone( promise ); return;
 			}
 
 			// Get params, assign defaults.
@@ -123,6 +124,30 @@ public class LayerBitmapTile extends NativeLayerBitmapTileSpec {
 	}
 
 	@Override
+	public void pruneTileMemoryCache( ReadableMap params, Promise promise ) {
+		try {
+			if ( ! Utils.rMapHasKey( params, "nativeNodeHandle" ) || ! Utils.rMapHasKey( params, "uuid" ) || ! Utils.rMapHasKey( params, "maxTiles" ) ) {
+				Utils.promiseReject( promise, "Undefined nativeNodeHandle, uuid, or maxTiles" ); return;
+			}
+			LayerHelper.pruneTileMemoryCache( params.getInt( "nativeNodeHandle" ), params.getString( "uuid" ), params.getInt( "maxTiles" ), promise );
+		} catch ( Exception e ) {
+			Utils.promiseReject( promise, e.getMessage() );
+		}
+	}
+
+	@Override
+	public void clearTileMemoryCache( ReadableMap params, Promise promise ) {
+		try {
+			if ( ! Utils.rMapHasKey( params, "nativeNodeHandle" ) || ! Utils.rMapHasKey( params, "uuid" ) ) {
+				Utils.promiseReject( promise, "Undefined nativeNodeHandle or uuid" ); return;
+			}
+			LayerHelper.clearTileMemoryCache( params.getInt( "nativeNodeHandle" ), params.getString( "uuid" ), promise );
+		} catch ( Exception e ) {
+			Utils.promiseReject( promise, e.getMessage() );
+		}
+	}
+
+	@Override
 	public void updateEnabledZoomMinMax( ReadableMap params, Promise promise ) {
 		layerHelper.updateEnabledZoomMinMax( params, promise );
 	}
@@ -135,7 +160,7 @@ public class LayerBitmapTile extends NativeLayerBitmapTileSpec {
 			}
 			MapView mapView = Utils.getMapView( getReactApplicationContext(), params.getInt( "nativeNodeHandle" ) );
 			if ( null == mapView ) {
-				Utils.promiseReject( promise,"Unable to find mapView or mapFragment" ); return;
+				Utils.promiseRejectMapViewGone( promise ); return;
 			}
 
 			// Get params, assign defaults.

@@ -1,28 +1,40 @@
-# GNSS Track-Recording Filter
+# GNSS Position Streams
 
-Native GNSS position recording with configurable filtering and DEM altitude
-resolution. Configured via two `MapContainer` props — set `gnssFilter` to
-start recording, clear it to stop.
+Native GNSS position delivery with configurable recording filtering and DEM
+altitude resolution. Owned by the application-scoped **`GnssModule`**
+TurboModule — configure it with `setFilter()`, stop it with
+`setFilter(null)`. The listener is **not tied to any map view**: it keeps
+running while no surface is mounted, which is what makes background track
+recording work. Two streams are emitted as device events:
+
+- **`onGnssLive`** — every fix the provider delivers (~1 Hz), guarded only
+  against garbage accuracy. Dense even at low speeds; for live UI (map
+  marker, speed/course dashboard widgets).
+- **`onGnssPosition`** — only positions that qualify for track recording,
+  gated natively by `minDistanceMeters` + `minTimeSec` + `minAccuracyMeters`.
 
 ```tsx
-import type {
-  GnssFilterNativeProps,
-  GnssPosition,
+import {
+  GnssModule,
+  type GnssFilterNativeProps,
+  type GnssPosition,
 } from 'react-native-mapsforge-vtm';
 ```
 
 ## Basic usage
 
 ```tsx
-import { useState, useCallback } from 'react';
-import { MapContainer } from 'react-native-mapsforge-vtm';
-import type {
-  GnssFilterNativeProps,
-  GnssPosition,
+import { useEffect, useState } from 'react';
+import { DeviceEventEmitter } from 'react-native';
+import {
+  GnssModule,
+  type GnssFilterNativeProps,
+  type GnssPosition,
 } from 'react-native-mapsforge-vtm';
 
 const GnssTracker = () => {
   const [track, setTrack] = useState<GnssPosition[]>([]);
+  const [live, setLive] = useState<GnssPosition | null>(null);
   const [recording, setRecording] = useState(false);
 
   const filter: GnssFilterNativeProps = {
@@ -33,48 +45,80 @@ const GnssTracker = () => {
     altitudeSource: 'dem-preferred',
   };
 
-  const handleGnssPosition = useCallback(
-    (e: { nativeEvent: GnssPosition }) => {
-      setTrack((prev) => [...prev, e.nativeEvent]);
-    },
-    []
-  );
+  useEffect(() => {
+    const onLive = DeviceEventEmitter.addListener('onGnssLive', (p: GnssPosition) => {
+      setLive(p);
+    });
+    const onPosition = DeviceEventEmitter.addListener('onGnssPosition', (p: GnssPosition) => {
+      setTrack((prev) => [...prev, p]);
+    });
+    return () => {
+      onLive.remove();
+      onPosition.remove();
+    };
+  }, []);
 
-  return (
-    <MapContainer
-      gnssFilter={recording ? filter : null}
-      onGnssPosition={recording ? handleGnssPosition : undefined}
-    >
-      {/* layers */}
-    </MapContainer>
-  );
+  useEffect(() => {
+    // Start/stop the application-scoped listener. It keeps running
+    // after the component unmounts (e.g. background recording) until
+    // setFilter(null) is called.
+    GnssModule.setFilter(recording ? filter : null);
+  }, [recording]);
+
+  return null; // or the map UI — GNSS no longer needs a MapContainer
 };
 ```
 
-## Props
+## Module API
 
-### `gnssFilter: GnssFilterNativeProps | null`
+| Method | Description |
+|---|---|
+| `setFilter(filter \| null)` | Configure or stop the listener. `null` stops; a config (re)starts it. Reconfiguring restarts the listener with the new gate. |
+| `setHgtDirPath(path \| null)` | Configure the DEM directory used for altitude resolution (same semantics as the map's `setHgtDirPath`). `null`/empty tears the reader down — altitude then falls back to raw GNSS. |
 
-Set to a config object to start recording; set to `null` to stop.
-Toggling between different configs stops and restarts the listener.
+## Filter config
+
+The `GnssFilterNativeProps` object passed to `setFilter`:
 
 | Field | Type | Default | Description |
 |---|---|---|---|
-| `minDistanceMeters` | `number` | `5` | Minimum distance (m) between updates. Passed directly to `LocationManager.requestLocationUpdates` |
-| `minTimeSec` | `number` | `2` | Minimum time (s) between updates. Converted to ms internally |
-| `minAccuracyMeters` | `number` | `20` | Accuracy guard — positions with accuracy > this are dropped |
+| `minDistanceMeters` | `number` | `5` | Minimum distance (m) between **recording** positions |
+| `minTimeSec` | `number` | `2` | Minimum time (s) between **recording** positions |
+| `minAccuracyMeters` | `number` | `20` | Accuracy guard — positions with accuracy > this never qualify for recording |
 | `provider` | `'satellite' \| 'network'` | `'satellite'` | Android location provider. `'satellite'` → `GPS_PROVIDER`, `'network'` → `NETWORK_PROVIDER` |
 | `altitudeSource` | `'dem-only' \| 'gnss-only' \| 'dem-preferred' \| 'gnss-preferred'` | `'dem-preferred'` | How altitude is resolved (see below) |
 
-### `onGnssPosition: (e: { nativeEvent: GnssPosition }) => void`
+> The listener is registered with **raw parameters** (`0` ms / `0` m) so the
+> live stream never thins to the recording cadence. `minDistanceMeters` and
+> `minTimeSec` only gate the `onGnssPosition` recording stream.
 
-Called on each qualifying position. The `GnssPosition` payload:
+## Streams
+
+### `onGnssPosition`
+
+Called on each recording-qualifying position: accuracy within
+`minAccuracyMeters`, **and** at least `minTimeSec` elapsed **and**
+`minDistanceMeters` moved since the last qualifying position. This is the
+stream to persist (track recording).
+
+### `onGnssLive`
+
+Called on **every** fix the provider delivers (~1 Hz), regardless of the
+recording filter. Guarded only against garbage accuracy — the weaker of a
+100 m cap and `minAccuracyMeters` (never stricter than the recording gate,
+so the recording stream cannot starve). Use this for live UI: the map
+marker, speed/course widgets, live altitude.
+
+Both streams share the `GnssPosition` payload (device events, not view
+events):
 
 | Field | Type | Description |
 |---|---|---|
 | `lng` | `number` | Longitude in degrees |
 | `lat` | `number` | Latitude in degrees |
 | `altitude` | `number \| null` | Resolved altitude in metres, or `null` |
+| `gnssAltitude` | `number \| null` | Raw GNSS altitude, independent of `altitudeSource` |
+| `elevationSource` | `'dem' \| 'gnss' \| 'none'` | Which source actually resolved `altitude` — `'none'` when `altitude` is `null` |
 | `bearing` | `number` | Bearing in degrees, or `-1` if unavailable |
 | `accuracy` | `number` | Accuracy in metres |
 | `speed` | `number` | Speed in m/s, or `0` if unavailable |
@@ -101,14 +145,17 @@ and `enrichCoordinatesWithElevation` — all share the same LRU cache.
 
 ## Lifecycle
 
-- **Start**: setting `gnssFilter` on a mounted `MapContainer` calls
-  `GnssManager.start()` — registers an Android `LocationListener` on the
-  main looper. Idempotent.
-- **Stop**: clearing `gnssFilter` (setting to `null`) calls
-  `GnssManager.stop()` — unregisters the listener. Idempotent.
-- **Tear down**: `MapFragment.onDestroy()` stops the listener if active.
+- **Start**: `setFilter(config)` calls `GnssManager.start()` — registers an
+  Android `LocationListener` (raw parameters) on the main looper.
+  Idempotent.
+- **Stop**: `setFilter(null)` calls `GnssManager.stop()` — unregisters the
+  listener. Idempotent.
+- **App scope**: the module (and its listener) is owned by the application,
+  **not** by any map view — it keeps running after the surface is gone
+  (background track recording). The process itself must stay alive (e.g. a
+  location-type foreground service in the host app).
 - **Permissions**: on `SecurityException` (missing `ACCESS_FINE_LOCATION`),
-  the manager emits an error through `onGnssPosition` with `errorMsg` set
+  the manager emits an error through **both** streams with `errorMsg` set
   and `lng`/`lat` = 0.
 
 ## Platform notes
@@ -121,6 +168,7 @@ and `enrichCoordinatesWithElevation` — all share the same LRU cache.
 
 ## See also
 
-- **[MapContainer](../components/map-container.md)** — All props including `gnssFilter` / `onGnssPosition`
+- **[MapContainer](../components/map-container.md)** — GNSS is no longer a
+  MapContainer concern (see the GNSS module section there)
 - **[ElevationReader](#)** — Native elevation infrastructure (two-level LRU cache)
 - **[enrichCoordinatesWithElevation()](./enrich-coordinates.md)** — Batch post-hoc elevation enrichment

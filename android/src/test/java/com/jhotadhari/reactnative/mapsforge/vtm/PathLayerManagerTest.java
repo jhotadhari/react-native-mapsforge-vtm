@@ -726,7 +726,9 @@ public class PathLayerManagerTest {
     }
 
     /**
-     * #19: remove batch also syncs gesture support once.
+     * #19: remove batch also syncs gesture support once. A third path stays,
+     * so the fragment layer survives the batch: removing the last entry prunes
+     * the fragment, and then there is no layer left to sync.
      */
     @Test
     public void removePaths_syncsGestureSupportOncePerBatch() throws Exception {
@@ -742,6 +744,9 @@ public class PathLayerManagerTest {
         ReadableMap paramsB = mockCoordParams(coords);
         configureDefaultParamBehavior(paramsB);
         mgr.create("path-b", PathLayerManager.DEFAULT_FRAGMENT_UUID, paramsB, mf, cr, rctx);
+        ReadableMap paramsC = mockCoordParams(coords);
+        configureDefaultParamBehavior(paramsC);
+        mgr.create("path-c", PathLayerManager.DEFAULT_FRAGMENT_UUID, paramsC, mf, cr, rctx);
         // Individual creates each synced once — reset before the batch.
         clearInvocations(mockVectorLayer);
 
@@ -752,7 +757,7 @@ public class PathLayerManagerTest {
 
         mgr.removePaths(uuids);
 
-        assertEquals(0, mgr.getEntries().size());
+        assertEquals(1, mgr.getEntries().size());
         verify(mockVectorLayer, times(1)).setSupportsGestures(anyBoolean());
     }
 

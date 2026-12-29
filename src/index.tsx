@@ -19,7 +19,16 @@ import type {
 	MarkerResponse,
 	MarkerPaint,
 	MarkerTriggerParams,
+	ScreenPosition as MarkerScreenPosition,
 } from './NativeModules/NativeLayerMarker';
+
+import LayerLabel from './components/LayerLabel';
+import type {
+	LabelPaint,
+	LabelPosition,
+	LabelResponse,
+	LayerLabelProps,
+} from './NativeModules/NativeLayerLabel';
 
 import LayerBitmapTile from './components/LayerBitmapTile';
 import type { LayerBitmapTileProps } from './NativeModules/NativeLayerBitmapTile';
@@ -34,6 +43,7 @@ import type {
 	PathResponseInclude,
 	PathTriggerEvent,
 	PathTriggerParams,
+	ScreenPosition as PathScreenPosition,
 } from './NativeModules/NativeLayerPath';
 
 import LayerPathJts from './components/LayerPathJts';
@@ -49,6 +59,14 @@ import type {
 
 import LayerScalebar from './components/LayerScalebar';
 import type { LayerScalebarProps } from './NativeModules/NativeLayerScalebar';
+
+import LayerScreenLine from './components/LayerScreenLine';
+import type {
+	LayerScreenLineProps,
+	LineResponse,
+	ScreenLinePaint,
+	ScreenPosition as ScreenLineScreenPosition,
+} from './NativeModules/NativeScreenLine';
 
 import LayerShape from './components/LayerShape';
 import type {
@@ -96,6 +114,11 @@ import type {
 	RegistryLayerEntry,
 } from './compose/useMap';
 import { enrichCoordinatesWithElevation } from './enrichCoordinates';
+import {
+	setNativeBufferPoolLimit,
+	trimNativeBufferPool,
+} from './nativeBufferPool';
+import { setHillshadingMemoryDefaults } from './hillshadingMemory';
 import type {
 	ElevationAPI,
 	EnrichCoordinatesOptions,
@@ -115,6 +138,7 @@ import {
 } from './mercatorMath';
 import type { MercatorMathOptions, ViewportBbox } from './mercatorMath';
 import CanvasAdapterModule from './NativeModules/NativeCanvasAdapter';
+import GnssModule from './NativeModules/NativeGnssModule';
 import type { ErrorWithErrorMsg } from './types';
 import SharedLayer from './components/SharedLayer';
 import ReindexScope from './components/ReindexScope';
@@ -139,7 +163,7 @@ import useSceneUuidBinding from './compose/useSceneUuidBinding';
 import useSceneFragmentUuid from './compose/useSceneFragmentUuid';
 import useSceneFragmentReady from './compose/useSceneFragmentReady';
 import useSceneBusy from './compose/useSceneBusy';
-import { LayerScene } from './scene/LayerScene';
+import { LayerScene, setSceneMutationTrace } from './scene/LayerScene';
 import { SceneSync } from './scene/SceneSync';
 import { registerEntryPriorityHandler } from './scene/priorityHandlers';
 import { fragmentUuidFor, runUuidFor } from './scene/ids';
@@ -154,6 +178,15 @@ import useNativeLayerLifecycle, {
 	type CreateFlags,
 	type RemoveFlags,
 } from './compose/useNativeLayerLifecycle';
+
+import type {
+	ScreenPosition,
+	ScreenPositionUnit,
+	ScreenPointObject,
+	ScreenPointString,
+	ScreenPointSugar,
+	ScreenOrGeoPosition,
+} from './utils/screenPosition';
 
 export {
 	// MapContainer and MapsforgeVtmViewNativeComponent.
@@ -174,6 +207,14 @@ export {
 	type MarkerPaint,
 	type LayerMarkerProps,
 	type MarkerProps,
+	type MarkerScreenPosition,
+
+	// LayerLabel and NativeLayerLabel.
+	LayerLabel,
+	type LabelPaint,
+	type LabelPosition,
+	type LabelResponse,
+	type LayerLabelProps,
 
 	// LayerBitmapTile and NativeLayerBitmapTile.
 	LayerBitmapTile,
@@ -189,6 +230,7 @@ export {
 	type LayerPathResponse,
 	type LayerPathGestureResponse,
 	type LayerPathProps,
+	type PathScreenPosition,
 
 	// LayerPathJts and NativeLayerPathJts.
 	LayerPathJts,
@@ -203,6 +245,13 @@ export {
 	// LayerScalebar and NativeLayerScalebar.
 	LayerScalebar,
 	type LayerScalebarProps,
+
+	// LayerScreenLine and NativeScreenLine.
+	LayerScreenLine,
+	type ScreenLinePaint,
+	type LineResponse,
+	type LayerScreenLineProps,
+	type ScreenLineScreenPosition,
 
 	// LayerShape and NativeLayerShape.
 	LayerShape,
@@ -247,6 +296,13 @@ export {
 	type RegistryDebugSnapshot,
 	type RegistryLayerEntry,
 
+	// Native buffer pool (opt-in memory limit, process-wide).
+	setNativeBufferPoolLimit,
+	trimNativeBufferPool,
+
+	// Hillshading HGT bitmap memory (opt-in defaults, process-wide).
+	setHillshadingMemoryDefaults,
+
 	// Elevation enrichment.
 	enrichCoordinatesWithElevation,
 	type ElevationAPI,
@@ -278,6 +334,7 @@ export {
 	// Other
 	useRenderStyleOptions,
 	CanvasAdapterModule,
+	GnssModule,
 	SharedLayer,
 	ReindexScope,
 	type ReindexScopeProps,
@@ -304,6 +361,7 @@ export {
 	fragmentUuidFor,
 	runUuidFor,
 	LayerScene,
+	setSceneMutationTrace,
 	SceneSync,
 	registerEntryPriorityHandler,
 	useNativeLayerLifecycle,
@@ -311,6 +369,16 @@ export {
 	type RemoveFlags,
 	useMapEventInterval,
 	useViewportBbox,
+
+	// Screen-anchored positions — the escape hatch that pins a point of a
+	// native layer to the map's screen, re-resolved on the Java side per
+	// frame. See docs/components/layer-path.md.
+	type ScreenPosition,
+	type ScreenPositionUnit,
+	type ScreenPointString,
+	type ScreenPointObject,
+	type ScreenPointSugar,
+	type ScreenOrGeoPosition,
 };
 
 // Shared path response type — union of both PathResponseInclude variants.

@@ -179,17 +179,12 @@ public class MapMutationQueue {
 	}
 
 	private void destroy() {
-		RuntimeException e = new RuntimeException("MapMutationQueue destroyed (map fragment torn down)");
-		for (Mutation m : pending) {
-			if (m instanceof AddLayer) {
-				((AddLayer) m).future.completeExceptionally(e);
-			} else if (m instanceof RemoveLayer) {
-				((RemoveLayer) m).future.completeExceptionally(e);
-			} else if (m instanceof ReorderLayers) {
-				((ReorderLayers) m).future.completeExceptionally(e);
-			}
+		List<Mutation> rejected = new ArrayList<>();
+		Mutation m;
+		while ((m = pending.poll()) != null) {
+			rejected.add(m);
 		}
-		pending.clear();
+		rejectAll(rejected, new RuntimeException("MapMutationQueue destroyed (map fragment torn down)"));
 		flushScheduled = false;
 		controller.clear();
 	}
@@ -344,6 +339,7 @@ public class MapMutationQueue {
 	private static void rejectAll(List<Mutation> batch, RuntimeException e) {
 		for (Mutation mut : batch) {
 			if (mut instanceof AddLayer) {
+				LayerStackController.discard(((AddLayer) mut).layer);
 				((AddLayer) mut).future.completeExceptionally(e);
 			} else if (mut instanceof RemoveLayer) {
 				((RemoveLayer) mut).future.completeExceptionally(e);

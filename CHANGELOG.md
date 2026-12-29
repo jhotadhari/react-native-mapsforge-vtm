@@ -5,6 +5,201 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/)
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [0.11.0] - 2026-12-29
+
+### Added
+
+- **`setNativeBufferPoolLimit(maxBytes)` / `trimNativeBufferPool()`** — opt-in
+  cap (process-wide) for vtm's `NativeBufferPool`, the GL thread's direct upload
+  buffers. By default the pool is peak-hold and never shrinks; on Android those
+  buffers live on the Java heap (a heap dump showed 58 MB after panning across
+  regions).
+- **Hillshading memory options** — opt-in `recycleEvictedBitmaps` and
+  `hgtMemoryCacheMaxMb` props on `LayerHillshading`, with process-wide
+  defaults through `setHillshadingMemoryDefaults()`. Evicted shading bitmaps
+  are recycled right away instead of waiting for the garbage collector, and
+  all tile loader threads of a layer share one cache whose limit holds. The
+  default behaviour is unchanged.
+- **Map-level tile memory cache commands** — `pruneTileMemoryCache(maxTiles)`
+  and `clearTileMemoryCache()` on `useMap()` / the map handle: prune all
+  tile layers' in-memory tile caches down to a per-layer budget (tiles
+  farthest from the current map position are evicted first) or clear them
+  entirely. On-disk caches (mapsforge files, mbtiles, hillshading,
+  downloaded raster tiles) are untouched.
+- **Layer-level tile memory cache commands** — `pruneTileMemoryCache` and
+  `clearTileMemoryCache` on the `LayerMapsforge`, `LayerMBTilesBitmap`,
+  `LayerBitmapTile`, and `LayerHillshading` modules (params:
+  `nativeNodeHandle`, `uuid`, and `maxTiles` for prune).
+- **`interpolateMissing` / `interpolateMaxGapMeters` on
+  `enrichCoordinatesWithElevation`** — interpolate missing elevations
+  (no-data tiles, void pixels) from neighbouring valid elevations:
+  linear along-track interpolation for bounded runs, carry-nearest at
+  track ends, with an optional anchor-gap distance cap.
+- **`setCorrectTextPacking`** — new `CanvasAdapter` TurboModule method bridging
+  `org.oscim.backend.CanvasAdapter.correctTextPacking`. The fix is enabled by
+  default, pass `false` to turn it off.
+- **`compassEnabled` / `onDeviceAzimuth` on `MapContainer`** — the direction
+  the device faces, in whole degrees clockwise from magnetic north, from the
+  rotation-vector sensor. Devices without that sensor send no events.
+- **`rotation` in the `Marker` paint** — rotates the marker symbol clockwise
+  about its center, in degrees relative to a north-up map.
+- **`LayerScreenLine`** — a polyline rebuilt natively on the GL thread
+  every rendered frame from the frame's own sync viewport
+  (`ScreenLineRenderer`): screen-anchored points (`['50%', '50%']`,
+  `['100dp', '24dp']`, `{ x, y, unit }`) track the screen with **zero
+  latency** — no worker thread, no spatial index, no bridge crossings,
+  bearing/tilt-correct. The zero-lag sibling of `LayerPath` (whose
+  anchored points recompile asynchronously and trail by 1–2 frames) for
+  lines that must stay glued to the viewport while panning.
+- **Screen-anchored points on `LayerPath` and `Marker`** — any element of
+  `LayerPath`'s `coordinates` (or a `Marker`'s `position`) may be a
+  screen-anchored point (`['50%', '50%']`, `['100dp', '24dp']`, or
+  `{ x, y, unit }`) instead of a geographic tuple. The Java side re-resolves
+  the geographic coordinate on **every map movement** (a per-frame map event
+  listener, bound only while anchored geometry exists and independent of
+  `emitsMapUpdateEvents`) — the pinned point stays glued to its screen
+  position during pan/zoom/rotate with zero bridge crossings.
+- **`LayerLabel`** — a text label rendered into the map itself (native
+  bitmap layer at a screen position): pixel-perfect alignment with
+  map-rendered geometry, no overlay lag, text center-aligned. With
+  `followPosition`, the Java side re-positions the label per frame so it
+  rides the line's axis through the screen anchor and that point — always
+  placed beyond the anchor, away from the follow point, at `offsetDp`,
+  hidden when closer than ~5dp. Taps land in the map's hit aggregation
+  (`manager: 'labels'`).
+- **`textureFilePath` on `LayerPath` paint** — repeating line texture (PNG from
+  Android assets) following the path direction; `stipple` sets the repeat period,
+  `stippleColor` tints it, `transparent` blends gaps over the map. Known
+  limitations (engine-level): the pattern phase quantizes at very low zoom and
+  re-anchors during pan.
+- **Dual GNSS position streams** — the listener now registers with raw
+  parameters and delivers two streams: `onGnssLive` fires on every fix
+  (~1 Hz, guarded only against garbage accuracy — the weaker of a 100 m cap
+  and the recording accuracy threshold) for live position UI, while
+  `onGnssPosition` fires only on recording-qualifying positions gated
+  natively by `minDistanceMeters`/`minTimeSec`/`minAccuracyMeters` (the
+  gate previously applied by `requestLocationUpdates`, now internal). The
+  live stream no longer thins to the recording cadence at low speeds. Both
+  payloads include `gnssAltitude` — the raw GNSS altitude (independent of
+  the filter's `altitudeSource`) alongside the resolved `altitude` — so
+  consumers can display the raw fix while recording still stores the DEM
+  value.
+- **`elevationSource` in the GNSS payloads** — both `onGnssLive` and
+  `onGnssPosition` now carry which source actually resolved `altitude`
+  (`'dem'`, `'gnss'`, or `'none'`), so track recording can persist
+  per-point altitude provenance.
+- **`GnssModule` — application-scoped GNSS listener** — GNSS moves from the
+  map view to a TurboModule (`setFilter(filter|null)` + `setHgtDirPath`,
+  device events `onGnssLive`/`onGnssPosition`, same payload shape). The
+  listener survives the map surface, enabling background track recording
+  while the activity is swiped away. It replaces the GNSS props of
+  `MapContainer`, see *Removed*.
+- **`setSceneMutationTrace(enabled)`** — debug aid: logs every change of the
+  layer scene with a short stack. Off by default.
+
+### Changed
+
+- **vtm bumped from 0.29.0 to upstream `master` (`cda63605`, after 0.31.0),
+  mapsforge from 0.29.0 to 0.30.0** — vtm has no published artifacts since
+  0.31.0: the JitPack build is broken and Maven publishing was disabled after
+  the OSSRH end-of-life. The jars are now part of this package, under
+  `android/libs/vtm-master-cda63605/`. They are built from upstream without
+  patches. This version of vtm simplifies the geometry of mapsforge maps, no
+  longer cuts off text labels (mapsforge/vtm PR #1314) and has updated themes.
+- **Breaking for extensions: vtm must be `compileOnly`** — an extension that
+  declares `com.github.mapsforge.vtm:*` as `implementation` or `runtimeOnly`
+  brings vtm into the app a second time, and the build fails with duplicate
+  classes.
+- **`cacheSize` is a real limit now** for the disk cache of `LayerHillshading`
+  (default 64 MB) and `LayerMBTilesBitmap`. vtm ignored it and the cache grew
+  without bound. The tiles not used for the longest time are deleted in the
+  background.
+- **ElevationReader memory** — HGT tiles are now memory-mapped read-only
+  (pre-faulted on the preload thread) instead of being read into
+  `short[1201][1201]` via a doubling buffer ladder (~12–14 MB transient per
+  load, ~58 MB retained for 10 tiles × 2 readers). `content://` DEM files are
+  mapped through their file descriptor when possible, otherwise read once into
+  a flat `short[]` (12 MB Java-heap budget). The preload executor is now a
+  single shared thread, and a preload that hits `OutOfMemoryError` is treated
+  as a cache miss. Interpolation results are unchanged.
+- **`enrichCoordinatesWithElevation`** processes tiles in batches (new
+  `batchSize` option, default 4) and raises the native cache capacity only to
+  `min(maxCacheCapacity, batchSize + 10)` instead of the whole window
+  (default 50). Aborting during the fence no longer stamps fallbacks on the
+  current batch.
+
+### Removed
+
+- **`gnssFilter` and `onGnssPosition` props of `MapContainer`** (breaking) —
+  call `GnssModule.setFilter(filter)` instead, and listen to the device event
+  `onGnssPosition` with `DeviceEventEmitter`. The payload is the event itself,
+  not `event.nativeEvent`. The listener keeps running when the map unmounts:
+  stop it with `GnssModule.setFilter(null)`. Altitudes from DEM files need
+  `GnssModule.setHgtDirPath(path)`. See `docs/api/gnss.md`.
+
+### Fixed
+
+- **Removed tile layers were never released** — removing a `LayerMapsforge`,
+  `LayerBitmapTile` or `LayerHillshading` (e.g. toggling its visibility) left
+  its four tile loader threads running, which kept the layer's tiles and GL
+  buffers in memory (about 67 MB per toggle of a mapsforge layer, measured on
+  a Pixel 6 Pro) and its disk cache open. The render theme's pattern textures
+  and the label layer's text textures leaked as well. All of it is now released
+  once the loader threads ended, for `LayerMBTilesBitmap` too. When the whole
+  map is destroyed, the disk caches of its layers are closed as well.
+- **Nothing was released when Android destroyed the activity** — the cleanup of
+  the map only ran when `MapContainer` was unmounted. When the activity was
+  destroyed while the process went on, e.g. during background recording, every
+  reopening left a complete map behind: layers, disk caches, elevation tiles
+  and the activity itself.
+- **Crash on unmounting `MapContainer` in apps without
+  `react-native-reanimated`** — a native method that doesn't exist there was
+  called.
+- **Patterned path styles rendered at half the solid width** — the engine's
+  `LineTexBucket` computes the extrusion width as `width / s` (`s = 4` for
+  vector layers) while solid `LineBucket`s use `width / sqrt(div)` (`div = 4`),
+  so textured/stippled `LayerPath` styles drew at half the strokeWidth of solid
+  lines. The bridge now doubles the strokeWidth for patterned styles so both
+  render identically (factor is zoom-invariant; solid styles unchanged).
+- **Patterned path styles restarted at every segment** — textured/stippled
+  `LayerPath` entries were drawn as one drawable per segment and the engine
+  resets the pattern length per drawable; at low zoom segments shorter than
+  the pattern period crumbled into fragments. Patterned entries now render
+  as a single drawable spanning the whole polyline, keeping the pattern
+  phase continuous at every zoom (solid styles are unchanged).
+- **Live path flicker on append** — `PathLayerManager.updateEntry` tore down and rebuilt
+  every `LineDrawable` of a path on each update. Coordinates that only extend the
+  previous ones (same prefix) now append just the new segment drawables and reuse the
+  entry's last style — live paths (e.g. track recording) grow without the
+  remove/redraw flicker. `LayerPath` only sends `paint` when it changed, enabling the
+  native append-only fast path; a paint change still triggers a full redraw.
+- **Teardown-race command failures are silent** — layer/map commands dispatched while
+  the map view is being destroyed now reject with the `MAP_VIEW_GONE` code and
+  `reportNativeError` swallows teardown-shaped rejections (`console.debug` only, no
+  `onError`), including RN placeholder-message and payload-free rejections. Dev logs,
+  LogBox and user-facing toasts stay clean across Activity destroys/recreates.
+- **NPE in `LayerMBTilesBitmap.removeLayer`** — `layerHelper.getLayers()` returns null
+  once the map view is destroyed; the unchecked dereference threw inside the
+  `@ReactMethod` during teardown (surfaced as "Exception in HostFunction" rejections).
+  The module no longer does this lookup.
+- **Damaged hillshading tiles stayed in the disk cache** — a tile whose
+  shading or cache write threw an error was cached as if it were complete, and
+  came back with a seam or a hole on every later visit. Such tiles are no
+  longer cached. Caches written by earlier versions may contain them, so the
+  disk caches of `LayerHillshading` and `LayerMBTilesBitmap` are discarded once
+  and fill up again.
+- **Map layers were synchronized without need** — updating the coordinates of
+  a `LayerPath` or moving a `Marker` no longer triggers a layer sync, and
+  `useSceneBusy` no longer flickers with every GNSS position.
+- **Shadowed-class stripping for vendored jars** — `strip-vtm-classes.gradle`
+  now detects the vtm JARs vendored under `android/libs/<version>/`, patches
+  them at configuration time (before AGP fingerprints the
+  desugar/mergeExtDex file inputs) with a `.orig` backup restored at build
+  end, and wires the strip task ahead of `desugar*FileDependencies`/
+  `mergeExtDex*`. Release builds of apps with shadowing extensions no longer
+  fail with "Type X is defined multiple times" from stale external-libs dex
+  output.
+
 ## [0.10.0] - 2026-10-22
 
 ### Added
@@ -471,6 +666,7 @@ Just updated README.md
 
 First bumpy version
 
+[0.11.0]: https://github.com/jhotadhari/react-native-mapsforge-vtm/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/jhotadhari/react-native-mapsforge-vtm/compare/v0.9.1...v0.10.0
 [0.9.1]: https://github.com/jhotadhari/react-native-mapsforge-vtm/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/jhotadhari/react-native-mapsforge-vtm/compare/v0.8.3...v0.9.0

@@ -111,6 +111,7 @@ public class MapContainer extends NativeMapContainerSpec {
 			constants.put( "density", (double) getReactApplicationContext()
 				.getResources().getDisplayMetrics().density );
 			constants.put( "emitsMapUpdateEvents", null );
+		constants.put( "compassEnabled", false );
 		WritableArray emitsHardwareKeyUp = new WritableNativeArray();
 		emitsHardwareKeyUp.pushString( "KEYCODE_VOLUME_UP" );
 		emitsHardwareKeyUp.pushString( "KEYCODE_VOLUME_DOWN" );
@@ -128,7 +129,7 @@ public class MapContainer extends NativeMapContainerSpec {
 			int nativeNodeHandle = params.getInt( "nativeNodeHandle" );
 			MapView mapView = Utils.getMapView( getReactApplicationContext(), nativeNodeHandle );
 			if ( null == mapView ) {
-				Utils.promiseReject( promise, "Unable to find mapView" ); return;
+				Utils.promiseRejectMapViewGone( promise ); return;
 			}
 
 			// Copy the raw uuid list on the calling thread. Resolution against
@@ -172,7 +173,7 @@ public class MapContainer extends NativeMapContainerSpec {
 			int nativeNodeHandle = params.getInt( "nativeNodeHandle" );
 			MapView mapView = Utils.getMapView( getReactApplicationContext(), nativeNodeHandle );
 			if ( null == mapView ) {
-				Utils.promiseReject( promise, "Unable to find mapView" ); return;
+				Utils.promiseRejectMapViewGone( promise ); return;
 			}
 
 			List<Promise> pendingPromises = new ArrayList<>();
@@ -335,7 +336,7 @@ public class MapContainer extends NativeMapContainerSpec {
 
 			MapView mapView = Utils.getMapView( getReactApplicationContext(), params.getInt( "nativeNodeHandle" ) );
 			if ( null == mapView ) {
-				Utils.promiseReject( promise, "Unable to find mapView" ); return;
+				Utils.promiseRejectMapViewGone( promise ); return;
 			}
 
 			MapPosition mapPosition = mapView.map().getMapPosition();
@@ -347,6 +348,50 @@ public class MapContainer extends NativeMapContainerSpec {
 			response.putDouble( "roll", mapPosition.getRoll() );
 
 			promise.resolve( response );
+		} catch ( Exception e ) {
+			e.printStackTrace();
+			Utils.promiseReject( promise, e.getMessage() );
+		}
+	}
+
+	@Override
+	public void pruneTileMemoryCache( ReadableMap params, Promise promise ) {
+		try {
+			if ( ! Utils.rMapHasKey( params, "nativeNodeHandle" ) || ! Utils.rMapHasKey( params, "maxTiles" ) ) {
+				Utils.promiseReject( promise, "Undefined nativeNodeHandle or maxTiles" ); return;
+			}
+
+			MapView mapView = Utils.getMapView( getReactApplicationContext(), params.getInt( "nativeNodeHandle" ) );
+			if ( null == mapView ) {
+				Utils.promiseRejectMapViewGone( promise ); return;
+			}
+
+			// Map.pruneTileMemoryCache posts to the map/main thread when
+			// called from a background thread.
+			mapView.map().pruneTileMemoryCache( params.getInt( "maxTiles" ) );
+			promise.resolve( null );
+		} catch ( Exception e ) {
+			e.printStackTrace();
+			Utils.promiseReject( promise, e.getMessage() );
+		}
+	}
+
+	@Override
+	public void clearTileMemoryCache( ReadableMap params, Promise promise ) {
+		try {
+			if ( ! Utils.rMapHasKey( params, "nativeNodeHandle" ) ) {
+				Utils.promiseReject( promise, "Undefined nativeNodeHandle" ); return;
+			}
+
+			MapView mapView = Utils.getMapView( getReactApplicationContext(), params.getInt( "nativeNodeHandle" ) );
+			if ( null == mapView ) {
+				Utils.promiseRejectMapViewGone( promise ); return;
+			}
+
+			// Map.clearTileMemoryCache posts to the map/main thread when
+			// called from a background thread.
+			mapView.map().clearTileMemoryCache();
+			promise.resolve( null );
 		} catch ( Exception e ) {
 			e.printStackTrace();
 			Utils.promiseReject( promise, e.getMessage() );
@@ -478,6 +523,47 @@ public class MapContainer extends NativeMapContainerSpec {
 				Utils.promiseReject( promise, e.getMessage() );
 			}
 		}
+
+	@Override
+	public void setNativeBufferPoolLimit( ReadableMap params, Promise promise ) {
+		try {
+			if ( ! Utils.rMapHasKey( params, "maxBytes" ) ) {
+				Utils.promiseReject( promise, "Undefined maxBytes" ); return;
+			}
+			// Static, thread-safe setter; enforced on the GL thread at frame end.
+			org.oscim.renderer.MapRenderer.setMaxPooledBufferBytes( params.getInt( "maxBytes" ) );
+			promise.resolve( null );
+		} catch ( Exception e ) {
+			Utils.promiseReject( promise, e.getMessage() );
+		}
+	}
+
+	@Override
+	public void setHillshadingMemoryDefaults( ReadableMap params, Promise promise ) {
+		try {
+			// Process-wide defaults, read when a hillshading layer is created.
+			if ( Utils.rMapHasKey( params, "recycleEvictedBitmaps" ) ) {
+				com.jhotadhari.reactnative.mapsforge.vtm.hillshading.HillshadingMemory.setDefaultRecycleEvictedBitmaps( params.getBoolean( "recycleEvictedBitmaps" ) );
+			}
+			if ( Utils.rMapHasKey( params, "hgtMemoryCacheMaxMb" ) ) {
+				com.jhotadhari.reactnative.mapsforge.vtm.hillshading.HillshadingMemory.setDefaultCacheMaxBytes( (long) ( params.getDouble( "hgtMemoryCacheMaxMb" ) * 1000 * 1000 ) );
+			}
+			promise.resolve( null );
+		} catch ( Exception e ) {
+			Utils.promiseReject( promise, e.getMessage() );
+		}
+	}
+
+	@Override
+	public void trimNativeBufferPool( Promise promise ) {
+		try {
+			// Flag consumed at the end of the next rendered frame (GL thread).
+			org.oscim.renderer.MapRenderer.trimNativeBufferPool();
+			promise.resolve( null );
+		} catch ( Exception e ) {
+			Utils.promiseReject( promise, e.getMessage() );
+		}
+	}
 	@Override
 	public void enumerateAnchors( ReadableMap params, Promise promise ) {
 		UiThreadUtil.runOnUiThread( () -> enumerateAnchorsOnUiThread( params, promise ) );
@@ -532,7 +618,7 @@ public class MapContainer extends NativeMapContainerSpec {
 			int nativeNodeHandle = params.getInt( "nativeNodeHandle" );
 			MapView mapView = Utils.getMapView( getReactApplicationContext(), nativeNodeHandle );
 			if ( null == mapView ) {
-				Utils.promiseReject( promise, "Unable to find mapView" ); return;
+				Utils.promiseRejectMapViewGone( promise ); return;
 			}
 
 			MapMutationQueue queue = MapMutationQueue.getInstance( nativeNodeHandle );
@@ -619,6 +705,25 @@ public class MapContainer extends NativeMapContainerSpec {
 			ElevationReader reader = module.elevationReaders.remove( nativeNodeHandle );
 			if ( reader != null ) {
 				reader.close();
+			}
+		}
+	}
+
+	/**
+	 * Registers an ElevationReader under the given key (closing any
+	 * existing reader for that key). Used by non-view consumers — e.g.
+	 * the GnssModule, whose reader must exist independently of any map
+	 * view.
+	 */
+	public static void putElevationReader( int nativeNodeHandle, com.facebook.react.bridge.ReactContext reactContext, ElevationReader reader ) {
+		if ( reactContext == null || reader == null ) {
+			return;
+		}
+		MapContainer module = reactContext.getNativeModule( MapContainer.class );
+		if ( module != null ) {
+			ElevationReader old = module.elevationReaders.put( nativeNodeHandle, reader );
+			if ( old != null ) {
+				old.close();
 			}
 		}
 	}

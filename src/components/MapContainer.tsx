@@ -74,8 +74,8 @@ const MapContainer = ({
 	onError,
 	onTap,
 	onLongPress,
-	gnssFilter,
-	onGnssPosition,
+	compassEnabled = moduleDefaults.compassEnabled,
+	onDeviceAzimuth,
 }: MapContainerProps & {
 	hgtDirPath?: string | null;
 	triggerEvent?: MutableRefObject<null | ((params: TriggerParams) => void)>;
@@ -247,8 +247,10 @@ const MapContainer = ({
 				onTap={onTap ? onTap : null}
 				onLongPress={onLongPress ? onLongPress : null}
 				onAnchorsChanged={handleAnchorsChanged}
-				gnssFilter={gnssFilter ? gnssFilter : null}
-				onGnssPosition={onGnssPosition ? onGnssPosition : null}
+				compassEnabled={
+					isBoolean(compassEnabled) ? compassEnabled : false
+				}
+				onDeviceAzimuth={onDeviceAzimuth ? onDeviceAzimuth : null}
 			/>
 			{mapCreated && (
 				<MarkerLayerContext.Provider

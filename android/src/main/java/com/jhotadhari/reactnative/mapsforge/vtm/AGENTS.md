@@ -27,13 +27,19 @@ Under `android/src/main/java/com/jhotadhari/reactnative/mapsforge/vtm/`:
   every vtm frame with no rate limiting.
 - `android/strip-vtm-classes.gradle` — reusable Gradle script that strips shadowed vtm classes
   at multiple stages to prevent "Type X is defined multiple times" errors: (1) patches the vtm
-  JAR in the Gradle cache (`zip -d` with crash recovery + automatic post-build restore so the
-  shared cache is never left broken), (2) at configuration time, excludes shadowed `.java`
+  JAR with `zip -d` (crash recovery + automatic post-build restore so the shared Gradle cache
+  and node_modules are never left modified). The vendored JARs under `android/libs/vtm-<version>/`
+  are detected and patched at CONFIGURATION time (in `projectsEvaluated`, before AGP fingerprints
+  the desugar/mergeExtDex file inputs), with the strip task wired as a dependency of
+  `desugar*FileDependencies`/`mergeExtDex*`; when no vendored JAR exists (older releases) the
+  script falls back to resolving the vtm artifact by coordinates and patching the Gradle cache
+  copy plus transform-cache duplicates. (2) at configuration time, excludes shadowed `.java`
   source files from the core library's compilation via Gradle's `SourceDirectorySet.exclude()`
-  (non-destructive — no files are deleted from disk), and (3) at execution time, cleans stale
-  `.class`/`.dex` build artifacts and the `runtime_library_classes_jar` directory from the core
-  library's build tree before DEX merging. Applied via `apply from:` in the consuming app's
-  `android/app/build.gradle`; extensions declare `ext.shadowedClasses` in their own `build.gradle`.
+  (non-destructive; a no-op since vtm 0.29.0, when the shadow sources were deleted). (3) at
+  execution time, cleans stale `.class`/`.dex` build artifacts and the
+  `runtime_library_classes_jar` directory from the core library's build tree before DEX merging.
+  Applied via `apply from:` in the consuming app's `android/app/build.gradle`; extensions declare
+  `ext.shadowedClasses` in their own `build.gradle`.
 
 ## Threading model
 
@@ -87,8 +93,17 @@ Two **sanctioned exceptions** bypass the queue:
 - `MapFragment.onDestroy()` must tear down all `LayerManager` instances **and** `GnssManager`
   (`gnssManager.stop()`) **before** `mapView.onDestroy()`, or shared layers silently leak and the
   GNSS listener continues firing into a dead map.
+  When Android destroys the activity, the fragment's view is already gone in `onDestroy()`: use the
+  remembered `ownerView`/`ownerHandle` there, `getMapsforgeVtmView()` returns null.
 - `LayerHelper.addLayerAsync` / `removeLayerAsync` are the API — they enqueue into
   `MapMutationQueue`. The old synchronous `addLayer`/`removeLayer` methods were removed (breaking change).
+
+- vtm's `Layers.remove()` does NOT call `onDetach()`. `LayerStackController.releaseLayer()` does, for
+  every permanently removed tile/label layer: signal the loader threads (UI thread), await them
+  (`LayerRelease` thread), then clear tiles, theme textures, detach, dispose the disk cache (UI thread).
+  On map teardown vtm detaches the layers itself, and `LayerStackController.clear()` disposes their disk
+  caches. A layer that never got on the map goes through `LayerStackController.discard()`.
+  Don't detach in the modules, and never for a remove + re-add (reorder): a detached tile layer is dead.
 
 **Read-only / non-layers-mutating on the native-modules thread:**
 - `LayerHelper.getLayer()` / `getLayers()` — reads `MapMutationQueue.getKnownLayers()` (ConcurrentHashMap).
@@ -143,12 +158,25 @@ being created in the first place — see the root `AGENTS.md`.
 ## ElevationReader
 
 Provides elevation lookups from `.hgt` DEM files, with a two-level cache: an in-memory `dataCache`
-(`LruCache`) and a filename index (`fileIndex`, built once at construction). Three executors/threads:
+(`HgtTileCache`) and a filename index (`fileIndex`, built once at construction).
+
+**Tile storage:** tiles are read-only memory-mapped (`MappedHgtGrid`, `FileChannel.map` +
+`MappedByteBuffer.load()` on the preload thread) → ~0 Java heap per tile. `DemFileFS` and
+`content://` files (`DemFileAndroidContent`, via `ContentResolver.openFileDescriptor` + the fd's
+channel; needs a seekable fd) are mapped; the `File`/`Uri`/resolver are reached by reflection on
+mapsforge's protected fields (lookup failure → fallback). Unmappable files fall back to one
+exact-size read into a flat `short[]` (`ArrayHgtGrid`). `HgtGrid`/`MappedHgtGrid`/`ArrayHgtGrid`/
+`HgtInterpolator`/`HgtTileCache` are pure Java (no Android deps, host-JVM testable).
+`HgtTileCache` caps the tile **count** (`CACHE_MAX_TILES`=10, `setCacheCapacity`) and, separately,
+the Java heap of array-fallback tiles (12 MB; mapped tiles are charged 1 KB). The preload task
+catches `OutOfMemoryError` (treated as a miss; evicts the older half of the cache).
+
+Three executors/threads:
 
 | Thread | Role |
 |---|---|
 | **Render thread** (vtm GL, 60fps) | `MapFragment.getResponseBase()` calls `getElevation(lng, lat, 100)` (100ms-debounced overload — never blocks on I/O). |
-| **`PRELOAD_EXECUTOR`** (4-thread fixed pool) | Immediate `preload()` (2.9MB `.hgt` reads), used by the JS `getAltitudeAtPosition` API (delay=0). |
+| **`PRELOAD_EXECUTOR`** (single thread, shared by all readers) | Immediate `preload()` (map + pre-fault a `.hgt`), used by the JS `getAltitudeAtPosition` API (delay=0). |
 | **`DELAYED_PRELOAD_EXECUTOR`** (single-thread scheduled) | Debounced preloads from the render hot-path. |
 
 **Debounced preload (single-slot):** `schedulePreload()` holds at most one pending delayed preload;
@@ -159,14 +187,57 @@ a **different** tile cancels the prior, a **same** tile leaves the timer running
 **`hasDataFor(lng, lat)`:** true if the tile index contains the coordinate — fast, thread-safe, no
 I/O. Exposed to JS as `hasDataAtPosition`.
 
-Native additions supporting elevation enrichment: `isTileCached(lng, lat)` (direct `LruCache.get()`,
-never preloads) and `setCacheCapacity(int maxTiles)` (`LruCache.resize()`).
+Native additions supporting elevation enrichment: `isTileCached(lng, lat)` (direct `HgtTileCache` lookup,
+never preloads) and `setCacheCapacity(int maxTiles)` (`HgtTileCache.resize()`).
 
-## GNSS track-recording filter
+## On-disk tile cache (`SizeLimitedTileCache`)
 
-`GnssManager` (`android/…/gnss/GnssManager.java`) wraps Android's `LocationManager` to record GNSS
-positions through a configurable filter, controlled by two `MapContainer` props: `gnssFilter`
-(starts/stops recording) and `onGnssPosition` (payload callback).
+`Utils.buildTileCache` builds the SQLite on-disk tile cache for the two layers that support one
+(`LayerHillshading`, `LayerMBTilesBitmap`; the only two `buildTileCache` callers). It uses a local
+**`SizeLimitedTileCache`** — a size-enforcing replacement for vtm's `org.oscim.android.cache.TileCache`,
+whose `setCacheSize` is a stub (only clears on 0, otherwise unlimited — upstream discussion #1212).
+
+- `setCacheSize(long bytes)` is reused in place: `<= 0` clears (matching vtm's stub), `> 0` sets the
+  byte budget; `buildTileCache` passes `cacheSize` (MB) as `cacheSize * 1024 * 1024` bytes.
+- **Init runs on a dedicated worker thread** (open + `last_access` index +
+  `SUM(size)` seed): the caller thread (native modules queue) must never block on a
+  gigabyte-scale cache. Until ready, reads miss and writes are skipped; on failure the cache is disabled
+  gracefully (all SQL failures are swallowed and logged — a tile cache must never break the tile
+  pipeline).
+- **Enforcement is a background trimmer**: a daemon thread waits until the cache is over budget and evicts the
+  least-recently-accessed rows, stopping each pass as soon as the total drops under budget.
+  Field-learned constraints: eager full pruning at `setCacheSize` OOM'd the native allocator
+  (1.6 GB → 100 MB in one go), per-save eviction caused ~600 ms tile-loader contention, and a
+  fixed 256-row batch emptied a ~50 MB cache in one pass (only a few hundred rows fit at that
+  size) — the "cache clears itself" bug. Small passes (16 candidates) with a stop-at-budget check
+  hold the cache just under the limit.
+- An index on `last_access` (`idx_tiles_last_access`, created at init) keeps the
+  eviction SELECT from full-sorting the table.
+- Caches of older versions (v1: vtm's `TileCache`, up to 0.10.0) are deleted, not migrated: they may
+  contain damaged hillshading tiles (`deleteIfOutdated`).
+- The `size` column holds the length of `data`; `last_access` is maintained on put and on read (true LRU); the running total is
+  seeded with `SELECT SUM(size)` at open. `INSERT OR REPLACE` fixes the stock cache's
+  PK-conflict throw on re-put.
+- The cache dir is `{cacheDirBase}/{cacheDirChild}`; straymap derives `cacheDirChild` per layer
+  config and reports the size in its CacheManager/CacheControl.
+
+Delete this class once an upstream vtm release implements the same limit, and point `buildTileCache`
+back at vtm's `TileCache` with the upstream API.
+
+## GNSS position streams
+
+`GnssManager` (`android/…/gnss/GnssManager.java`) wraps Android's `LocationManager` to deliver two
+GNSS position streams. It is owned by the application-scoped **`GnssModule`** TurboModule
+(`android/…/modules/GnssModule.java`), controlled via `setFilter()` (set starts / clear stops) —
+not by the map view — and emitted as device events: `onGnssLive` (every fix) and `onGnssPosition`
+(recording-qualifying only). The module keeps its own `ElevationReader` slot in the shared
+registry (`MapContainer.putElevationReader`), configured via `setHgtDirPath`.
+
+The listener registers with **raw parameters** (0 ms / 0 m), so the live stream never thins to the
+recording cadence. `onGnssLive` fires per fix (~1 Hz) guarded only against garbage accuracy (the
+weaker of a 100 m cap and `minAccuracyMeters`). `onGnssPosition` fires only when accuracy ≤
+`minAccuracyMeters` AND ≥ `minTimeSec` elapsed AND ≥ `minDistanceMeters` moved since the last
+qualifying position — replicating the old `requestLocationUpdates(minTime, minDistance)` semantics.
 
 Filter config: `minDistanceMeters` (~5m default), `minTimeSec` (~2s default), `minAccuracyMeters`
 (~20m default), `provider` (`'satellite'`/`'network'`), `altitudeSource`
@@ -175,4 +246,4 @@ Filter config: `minDistanceMeters` (~5m default), `minTimeSec` (~2s default), `m
 Altitude: when not `'gnss-only'`, `GnssManager` calls `ElevationReader.getElevation` for DEM altitude
 (fast cache hit; miss → null + background preload, no blocking retry). `MapFragment.updateGnssFilter()`
 manages lifecycle; `onDestroy()` stops the listener; `start()` is idempotent and handles
-`SecurityException` by emitting an error through the callback.
+`SecurityException` by emitting an error through both callbacks.

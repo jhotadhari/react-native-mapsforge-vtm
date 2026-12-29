@@ -100,7 +100,7 @@ public class LayerMapsforge extends NativeLayerMapsforgeSpec {
 			int nativeNodeHandle = params.getInt( "nativeNodeHandle" );
 			MapView mapView = Utils.getMapView( getReactApplicationContext(), nativeNodeHandle );
 			if ( null == mapView ) {
-				Utils.promiseReject( promise, "Unable to find mapView" ); return;
+				Utils.promiseRejectMapViewGone( promise ); return;
 			}
 
 			if ( ! Utils.rMapHasKey( params, "mapFile" ) ) {
@@ -156,6 +156,30 @@ public class LayerMapsforge extends NativeLayerMapsforgeSpec {
 			helpersByUuid.remove( params.getString( "uuid" ) );
 		}
 		layerHelper.removeLayerResolving( params, promise );
+	}
+
+	@Override
+	public void pruneTileMemoryCache( ReadableMap params, Promise promise ) {
+		try {
+			if ( ! Utils.rMapHasKey( params, "nativeNodeHandle" ) || ! Utils.rMapHasKey( params, "uuid" ) || ! Utils.rMapHasKey( params, "maxTiles" ) ) {
+				Utils.promiseReject( promise, "Undefined nativeNodeHandle, uuid, or maxTiles" ); return;
+			}
+			LayerHelper.pruneTileMemoryCache( params.getInt( "nativeNodeHandle" ), params.getString( "uuid" ), params.getInt( "maxTiles" ), promise );
+		} catch ( Exception e ) {
+			Utils.promiseReject( promise, e.getMessage() );
+		}
+	}
+
+	@Override
+	public void clearTileMemoryCache( ReadableMap params, Promise promise ) {
+		try {
+			if ( ! Utils.rMapHasKey( params, "nativeNodeHandle" ) || ! Utils.rMapHasKey( params, "uuid" ) ) {
+				Utils.promiseReject( promise, "Undefined nativeNodeHandle or uuid" ); return;
+			}
+			LayerHelper.clearTileMemoryCache( params.getInt( "nativeNodeHandle" ), params.getString( "uuid" ), promise );
+		} catch ( Exception e ) {
+			Utils.promiseReject( promise, e.getMessage() );
+		}
 	}
 
 	@Override
@@ -260,7 +284,7 @@ public class LayerMapsforge extends NativeLayerMapsforgeSpec {
 		}
 		int nativeNodeHandle = params.getInt( "nativeNodeHandle" );
 		if ( null == Utils.getMapView( getReactApplicationContext(), nativeNodeHandle ) ) {
-			Utils.promiseReject( promise, "Unable to find mapView" ); return null;
+			Utils.promiseRejectMapViewGone( promise ); return null;
 		}
 		Layer parent = LayerHelper.getLayer( nativeNodeHandle, params.getString( "parentUuid" ) );
 		if ( ! ( parent instanceof VectorTileLayer ) ) {

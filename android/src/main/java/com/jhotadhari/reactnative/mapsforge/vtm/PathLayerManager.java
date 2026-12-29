@@ -1,6 +1,7 @@
 package com.jhotadhari.reactnative.mapsforge.vtm;
 
 import android.content.ContentResolver;
+import android.content.Context;
 import android.util.Log;
 
 import androidx.annotation.NonNull;
@@ -25,15 +26,20 @@ import org.locationtech.jts.geom.LineString;
 import org.locationtech.jts.geom.impl.CoordinateArraySequence;
 import org.locationtech.jts.operation.distance.DistanceOp;
 import org.oscim.android.MapView;
+import org.oscim.backend.CanvasAdapter;
 import org.oscim.backend.canvas.Color;
 import org.oscim.backend.canvas.Paint;
 import org.oscim.core.GeoPoint;
+import org.oscim.core.MapPosition;
 import org.oscim.layers.Layer;
 import org.oscim.layers.vector.geometries.Drawable;
 import org.oscim.layers.vector.geometries.LineDrawable;
 import org.oscim.layers.vector.geometries.Style;
+import org.oscim.renderer.bucket.TextureItem;
 import org.oscim.utils.geom.GeomBuilder;
 
+import java.io.IOException;
+import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -91,8 +97,19 @@ public class PathLayerManager extends LayerManager<PathLayerManager.PathEntry> {
 		public final List<LineDrawable> drawables = new ArrayList<>();
 		@NonNull
 		public Coordinate[] jtsCoordinates;
+		/**
+		 * Screen-anchored point overrides. Empty when the path is purely
+		 * geographic. Anchored coordinates are resolved per frame by
+		 * {@link #updateAnchoredEntries(MapView)}.
+		 */
+		@NonNull
+		public final List<ScreenAnchorPoint> anchors = new ArrayList<>();
 		public boolean supportsGestures;
 		public float gestureScreenDistance;
+		/** Style the drawables were last drawn with (reused for
+		 * append-only updates that carry no new paint). */
+		@Nullable
+		public Style lastStyle;
 
 		public PathEntry(
 			@NonNull String pathUuid,
@@ -160,7 +177,8 @@ public class PathLayerManager extends LayerManager<PathLayerManager.PathEntry> {
 		ReadableArray coordinates = Utils.rMapHasKey(params, "coordinates")
 			? params.getArray("coordinates")
 			: null;
-		if (coordinates == null || coordinates.size() == 0) {
+		List<ScreenAnchorPoint> anchors = parseScreenPoints(params);
+		if ((coordinates == null || coordinates.size() == 0) && anchors.isEmpty()) {
 			throw new IllegalArgumentException("Unable to parse coordinates");
 		}
 
@@ -180,8 +198,13 @@ public class PathLayerManager extends LayerManager<PathLayerManager.PathEntry> {
 			? params.getString("fragmentUuid")
 			: DEFAULT_FRAGMENT_UUID;
 
-		// Parse coordinates.
-		Coordinate[] jtsCoordinates = readableArrayToJtsCoordinates(coordinates);
+		// Parse coordinates and merge in the screen-anchored points.
+		Coordinate[] jtsCoordinates = buildResolvedCoordinates(
+			readableArrayToJtsCoordinates(coordinates == null
+				? Arguments.createArray()
+				: coordinates),
+			anchors
+		);
 		if (jtsCoordinates == null || jtsCoordinates.length == 0) {
 			throw new IllegalArgumentException("Unable to parse coordinates");
 		}
@@ -190,7 +213,7 @@ public class PathLayerManager extends LayerManager<PathLayerManager.PathEntry> {
 		ReadableMap styleMap = Utils.rMapHasKey(params, "paint")
 			? params.getMap("paint")
 			: null;
-		Style.Builder styleBuilder = getStyleBuilder(styleMap);
+		Style.Builder styleBuilder = getStyleBuilder(styleMap, reactContext);
 
 		int positionIndex = APPEND_PRIORITY;
 
@@ -202,6 +225,7 @@ public class PathLayerManager extends LayerManager<PathLayerManager.PathEntry> {
 			supportsGestures,
 			(float) gestureScreenDistance
 		);
+		entry.anchors.addAll(anchors);
 
 		// Draw LineDrawable segments onto the fragment's VectorLayer.
 		VectorLayer vectorLayer = (VectorLayer) getSharedLayer(fragmentUuid);
@@ -210,8 +234,12 @@ public class PathLayerManager extends LayerManager<PathLayerManager.PathEntry> {
 				"No shared VectorLayer found for fragmentUuid '" + fragmentUuid
 					+ "'. Known fragments: " + sharedLayerFragments.keySet());
 		}
-		drawSegments(jtsCoordinates, styleBuilder, entryUuid, vectorLayer, entry);
+		drawSegments(jtsCoordinates, styleBuilder.build(), entryUuid, vectorLayer, entry);
 		vectorLayer.update();
+
+		if (!anchors.isEmpty()) {
+			registerScreenAnchorFrameCallback();
+		}
 
 		return new CreateResult<>(entry, null);
 	}
@@ -257,35 +285,110 @@ public class PathLayerManager extends LayerManager<PathLayerManager.PathEntry> {
 			? params.getArray("coordinates")
 			: null;
 
-
 		ReadableMap styleMap = Utils.rMapHasKey(params, "paint")
 			? params.getMap("paint")
 			: null;
 
-		// Remove old drawables.
-		for (LineDrawable d : entry.drawables) {
-			drawableToEntry.remove(d);
-			layer.remove(d);
+		// screenPoints key present = replace the whole anchor set (an empty
+		// array clears it); absent = keep the existing anchors.
+		boolean anchorsProvided = Utils.rMapHasKey(params, "screenPoints");
+		// Snapshot BEFORE replacing: the rebuild-without-coordinates branch
+		// below must drop the OLD anchor slots from the stored coordinates,
+		// not the freshly parsed ones (indices may have shifted).
+		List<ScreenAnchorPoint> previousAnchors = new ArrayList<>(entry.anchors);
+		if (anchorsProvided) {
+			entry.anchors.clear();
+			entry.anchors.addAll(parseScreenPoints(params));
 		}
-		entry.drawables.clear();
+		boolean anchored = !entry.anchors.isEmpty();
 
-		// Parse new coordinates (if provided).
-		if (coordinates != null && coordinates.size() > 0) {
-			Coordinate[] jtsCoordinates = readableArrayToJtsCoordinates(
-				coordinates
+		Coordinate[] jtsCoordinates = coordinates != null && coordinates.size() > 0
+			? readableArrayToJtsCoordinates(coordinates)
+			: null;
+
+		if (anchored && jtsCoordinates != null) {
+			// Re-insert the anchored slots into the new geo coordinates.
+			jtsCoordinates = buildResolvedCoordinates(jtsCoordinates, entry.anchors);
+		} else if (anchored && anchorsProvided) {
+			// Anchor set changed without new coordinates: rebuild from the
+			// entry's existing geo points (drop the PREVIOUS anchor slots).
+			jtsCoordinates = buildResolvedCoordinates(
+				extractGeoCoordinates(entry.jtsCoordinates, previousAnchors),
+				entry.anchors
 			);
+		}
+
+		// Append-only fast path: the new coordinates extend the previous
+		// ones (same prefix) and no paint change was sent. Instead of
+		// removing every drawable and re-adding them (which flickers on
+		// every appended point, e.g. live track recording), only the new
+		// segment drawables are added on top of the existing ones.
+		// Anchored entries are excluded: their stored coordinates mutate
+		// per frame, so a prefix comparison would be meaningless.
+		boolean appendOnly = !anchored
+			&& jtsCoordinates != null
+			&& jtsCoordinates.length > 0
+			&& styleMap == null
+			&& entry.jtsCoordinates != null
+			&& jtsCoordinates.length >= entry.jtsCoordinates.length
+			&& sameCoordinatePrefix(entry.jtsCoordinates, jtsCoordinates);
+
+		// The effective style after this update — needed upfront so
+		// patterned entries (texture / stipple) can take their
+		// single-drawable path even when this update carries no paint.
+		Style effectiveStyle = styleMap != null
+			? getStyleBuilder(styleMap, mapFragment.getActivity()).build()
+			: entry.lastStyle;
+		boolean patterned = effectiveStyle != null
+			&& (effectiveStyle.texture != null || effectiveStyle.stipple != 0);
+
+		if (patterned && jtsCoordinates != null && jtsCoordinates.length > 0) {
+			// Patterned entries render as ONE drawable spanning the whole
+			// polyline (see drawSegments) — keep the texture/dash length
+			// accumulating continuously by rebuilding that drawable with
+			// the new coordinates instead of appending per-segment
+			// drawables (which would restart the pattern at each segment).
+			entry.jtsCoordinates = jtsCoordinates;
+			for (LineDrawable d : entry.drawables) {
+				drawableToEntry.remove(d);
+				layer.remove(d);
+			}
+			entry.drawables.clear();
+			drawSegments(jtsCoordinates, effectiveStyle, entry.pathUuid, layer, entry);
+		} else if (appendOnly) {
+			appendSegments(entry, jtsCoordinates, layer);
+			entry.jtsCoordinates = jtsCoordinates;
+		} else {
+			// Remove old drawables.
+			for (LineDrawable d : entry.drawables) {
+				drawableToEntry.remove(d);
+				layer.remove(d);
+			}
+			entry.drawables.clear();
+
+			// Redraw with the new coordinates (if provided).
 			if (jtsCoordinates != null && jtsCoordinates.length > 0) {
 				entry.jtsCoordinates = jtsCoordinates;
 
-				// Parse new style (or reuse old style's builder defaults).
-				Style.Builder styleBuilder = getStyleBuilder(styleMap);
+				// Parse new style, or reuse the style the entry was last
+				// drawn with when this update carries no paint.
+				Style style = effectiveStyle != null
+					? effectiveStyle
+					: Style.builder().build();
 
-				// Redraw.
-				drawSegments(jtsCoordinates, styleBuilder, entry.pathUuid, layer, entry);
+				drawSegments(jtsCoordinates, style, entry.pathUuid, layer, entry);
 			}
 		}
 
 		layer.update();
+
+		// Keep the per-frame anchor updater bound exactly while some entry
+		// is anchored.
+		if (anchored) {
+			registerScreenAnchorFrameCallback();
+		} else {
+			unregisterScreenAnchorFrameCallback();
+		}
 
 		// Build response including bounds if requested.
 		ReadableMap responseInclude = Utils.rMapHasKey(params, "responseInclude")
@@ -298,6 +401,57 @@ public class PathLayerManager extends LayerManager<PathLayerManager.PathEntry> {
 		}
 
 		return new UpdateResult(responseData);
+	}
+
+	/**
+	 * True when every coordinate in {@code oldCoords} equals the coordinate
+	 * at the same index in {@code newCoords} (exact x/y/z comparison) —
+	 * i.e. {@code newCoords} only appended points.
+	 */
+	private static boolean sameCoordinatePrefix(
+		@NonNull Coordinate[] oldCoords,
+		@NonNull Coordinate[] newCoords
+	) {
+		if (newCoords.length < oldCoords.length) {
+			return false;
+		}
+		for (int i = 0; i < oldCoords.length; i++) {
+			Coordinate a = oldCoords[i];
+			Coordinate b = newCoords[i];
+			if (a == null || b == null || a.x != b.x || a.y != b.y || a.z != b.z) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/**
+	 * Adds LineDrawable segments for the coordinates appended to
+	 * {@code entry.jtsCoordinates} — the existing drawables stay untouched,
+	 * so the path grows without a teardown/rebuild (no flicker).
+	 */
+	private void appendSegments(
+		@NonNull PathEntry entry,
+		@NonNull Coordinate[] jtsCoordinates,
+		@NonNull VectorLayer vectorLayer
+	) {
+		Style style = entry.lastStyle != null
+			? entry.lastStyle
+			: Style.builder().build();
+		int oldLength = entry.jtsCoordinates.length;
+		for (int i = oldLength; i < jtsCoordinates.length; i++) {
+			// New segment from the previously last point (i - 1) to i.
+			double[] segment = new double[4];
+			segment[0] = jtsCoordinates[i].x;
+			segment[1] = jtsCoordinates[i].y;
+			segment[2] = jtsCoordinates[i - 1].x;
+			segment[3] = jtsCoordinates[i - 1].y;
+			LineDrawable drawable = new LineDrawable(segment, style);
+			vectorLayer.add(drawable);
+			drawableToEntry.put(drawable, entry.pathUuid);
+			drawable.setPriority(entry.positionIndex);
+			entry.drawables.add(drawable);
+		}
 	}
 
 	@Nullable
@@ -341,6 +495,13 @@ public class PathLayerManager extends LayerManager<PathLayerManager.PathEntry> {
 		if (entry.drawables.isEmpty()) {
 			return null;
 		}
+		if (!entry.anchors.isEmpty()) {
+			// Anchored endpoints move with the viewport every frame — a
+			// world envelope keeps the spatial hit-test index valid without
+			// per-frame rebuilds. The exact hit test still uses the live
+			// geometry.
+			return new Envelope(-180, 180, -90, 90);
+		}
 		Envelope envelope = new Envelope();
 		for (LineDrawable drawable : entry.drawables) {
 			envelope.expandToInclude(drawable.getGeometry().getEnvelopeInternal());
@@ -370,6 +531,217 @@ public class PathLayerManager extends LayerManager<PathLayerManager.PathEntry> {
 	public void remove(@NonNull String entryUuid) {
 		super.remove(entryUuid);
 		syncGestureSupport();
+		unregisterScreenAnchorFrameCallback();
+	}
+
+	// ── Screen-anchored points ─────────────────────────────────────────
+
+	/**
+	 * True while a per-frame callback is registered with
+	 * {@link ScreenAnchorRegistry} for this map view. The callback is bound
+	 * exactly while at least one entry has screen-anchored points.
+	 */
+	private volatile boolean frameCallbackRegistered = false;
+
+	private final ScreenAnchorRegistry.FrameCallback screenAnchorFrameCallback = this::updateAnchoredEntries;
+
+	@NonNull
+	private static List<ScreenAnchorPoint> parseScreenPoints(@NonNull ReadableMap params) {
+		List<ScreenAnchorPoint> anchors = new ArrayList<>();
+		if (!Utils.rMapHasKey(params, "screenPoints")) {
+			return anchors;
+		}
+		ReadableArray screenPoints = params.getArray("screenPoints");
+		if (screenPoints == null) {
+			return anchors;
+		}
+		for (int i = 0; i < screenPoints.size(); i++) {
+			ScreenAnchorPoint anchor = ScreenAnchorPoint.fromReadableMap(screenPoints.getMap(i));
+			if (anchor != null) {
+				anchors.add(anchor);
+			}
+		}
+		return anchors;
+	}
+
+	@Nullable
+	private static ScreenAnchorPoint anchorAt(
+		@NonNull List<ScreenAnchorPoint> anchors,
+		int index
+	) {
+		for (ScreenAnchorPoint anchor : anchors) {
+			if (anchor.index == index) {
+				return anchor;
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * Merges geo coordinates and anchored slots into the resolved point
+	 * list. Each anchor is resolved against the current viewport (falling
+	 * back to the map position center when the viewport has no size yet —
+	 * the first real frame event then corrects it).
+	 */
+	@Nullable
+	private Coordinate[] buildResolvedCoordinates(
+		@NonNull Coordinate[] geoCoordinates,
+		@NonNull List<ScreenAnchorPoint> anchors
+	) {
+		if (geoCoordinates.length == 0 && anchors.isEmpty()) {
+			return null;
+		}
+		Coordinate[] resolved = new Coordinate[geoCoordinates.length + anchors.size()];
+		int geoIdx = 0;
+		for (int i = 0; i < resolved.length; i++) {
+			ScreenAnchorPoint anchor = anchorAt(anchors, i);
+			if (anchor != null) {
+				anchor.resolve(mapView);
+				if (anchor.isResolved()) {
+					resolved[i] = new Coordinate(anchor.lng, anchor.lat, 0);
+				} else {
+					MapPosition mp = mapView.map().getMapPosition();
+					resolved[i] = new Coordinate(mp.getLongitude(), mp.getLatitude(), 0);
+				}
+			} else {
+				if (geoIdx >= geoCoordinates.length) {
+					throw new IllegalArgumentException(
+						"screenPoints indices exceed the provided coordinates");
+				}
+				resolved[i] = geoCoordinates[geoIdx++];
+			}
+		}
+		if (geoIdx != geoCoordinates.length) {
+			throw new IllegalArgumentException(
+				"screenPoints indices skip provided coordinates");
+		}
+		return resolved;
+	}
+
+	/** Drops the coordinates at the anchored slots from a resolved list. */
+	@NonNull
+	private static Coordinate[] extractGeoCoordinates(
+		@NonNull Coordinate[] resolved,
+		@NonNull List<ScreenAnchorPoint> anchors
+	) {
+		Coordinate[] geo = new Coordinate[resolved.length - anchors.size()];
+		int g = 0;
+		for (int i = 0; i < resolved.length; i++) {
+			if (anchorAt(anchors, i) != null) {
+				continue;
+			}
+			geo[g++] = resolved[i];
+		}
+		return geo;
+	}
+
+	private void registerScreenAnchorFrameCallback() {
+		if (!frameCallbackRegistered) {
+			frameCallbackRegistered = true;
+			ScreenAnchorRegistry.register(nativeNodeHandle, mapView, screenAnchorFrameCallback);
+		}
+	}
+
+	private void unregisterScreenAnchorFrameCallback() {
+		if (frameCallbackRegistered && !hasAnchoredEntries()) {
+			frameCallbackRegistered = false;
+			ScreenAnchorRegistry.unregister(nativeNodeHandle, screenAnchorFrameCallback);
+		}
+	}
+
+	private boolean hasAnchoredEntries() {
+		for (PathEntry entry : entries.values()) {
+			if (!entry.anchors.isEmpty()) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Per-frame entry point (registered with {@link ScreenAnchorRegistry}):
+	 * re-resolves every anchored coordinate against the live viewport and
+	 * mutates the touched segment drawables in place. Runs on the map event
+	 * thread; the mutation sequence is serialized against the shared
+	 * VectorLayer's {@code processFeatures} (worker thread) via its monitor.
+	 */
+	private void updateAnchoredEntries(@NonNull MapView mapView) {
+		for (PathEntry entry : entries.values()) {
+			if (entry.anchors.isEmpty()) {
+				continue;
+			}
+			VectorLayer layer = (VectorLayer) getSharedLayer(entry.fragmentUuid);
+			if (layer == null) {
+				continue;
+			}
+			boolean changed = false;
+			for (ScreenAnchorPoint anchor : entry.anchors) {
+				changed |= anchor.resolveAndCheckChanged(mapView);
+			}
+			if (!changed) {
+				continue;
+			}
+			int pointCount = entry.jtsCoordinates.length;
+			synchronized (layer) {
+				for (ScreenAnchorPoint anchor : entry.anchors) {
+					int i = anchor.index;
+					if (i < 0 || i >= pointCount) {
+						continue;
+					}
+					entry.jtsCoordinates[i].x = anchor.lng;
+					entry.jtsCoordinates[i].y = anchor.lat;
+					// Patterned styles render as ONE drawable spanning all
+					// points in order — the anchor sits at coord `i`.
+					boolean patternedSingleDrawable = entry.lastStyle != null
+						&& (entry.lastStyle.texture != null || entry.lastStyle.stipple != 0)
+						&& entry.drawables.size() == 1;
+					if (patternedSingleDrawable) {
+						updateDrawableEndpoint(entry.drawables.get(0), i, anchor, layer);
+						continue;
+					}
+					// Per-segment drawables: drawables.get(j) spans points
+					// j -> j+1 with the coordinates stored REVERSED
+					// ([point_{j+1}, point_j], see drawSegments) — so point
+					// i is coord 0 of segment i-1 and coord 1 of segment i.
+					if (i > 0 && i - 1 < entry.drawables.size()) {
+						updateDrawableEndpoint(entry.drawables.get(i - 1), 0, anchor, layer);
+					}
+					if (i < pointCount - 1 && i < entry.drawables.size()) {
+						updateDrawableEndpoint(entry.drawables.get(i), 1, anchor, layer);
+					}
+				}
+			}
+			// Recompile the shared layer's geometry on its worker thread so
+			// the mutated drawables reach the renderer this frame.
+			layer.update();
+		}
+	}
+
+	/**
+	 * Moves one endpoint of a segment drawable: remove with the old bbox
+	 * (still matches the QuadTree entry), mutate the JTS geometry in place,
+	 * re-add with the fresh bbox. Must be called while holding the layer's
+	 * monitor.
+	 */
+	private static void updateDrawableEndpoint(
+		@NonNull LineDrawable drawable,
+		int coordIndex,
+		@NonNull ScreenAnchorPoint anchor,
+		@NonNull VectorLayer layer
+	) {
+		layer.remove(drawable);
+		Geometry geometry = drawable.getGeometry();
+		if (geometry instanceof LineString) {
+			LineString line = (LineString) geometry;
+			if (coordIndex >= 0 && coordIndex < line.getNumPoints()) {
+				line.getCoordinateSequence().setOrdinate(coordIndex, 0, anchor.lng);
+				line.getCoordinateSequence().setOrdinate(coordIndex, 1, anchor.lat);
+				// Invalidate JTS's cached envelope so the re-add indexes the
+				// new bbox.
+				line.geometryChanged();
+			}
+		}
+		layer.add(drawable);
 	}
 
 	// ── Batch creation / removal ──────────────────────────────────────
@@ -621,12 +993,52 @@ public class PathLayerManager extends LayerManager<PathLayerManager.PathEntry> {
 
 	// ── Internal helpers ────────────────────────────────────────────────
 
+	/** Decoded line textures shared across all path layers (asset path → texture). */
+	private static final Map<String, TextureItem> textureCache = new ConcurrentHashMap<>();
+
+	/**
+	 * Returns the (shared, lazily decoded) line texture for the given
+	 * Android assets path, or null when the asset can't be read.
+	 */
+	@Nullable
+	public static TextureItem getTextureItem(
+		@NonNull String assetPath,
+		@NonNull Context context
+	) {
+		return textureCache.computeIfAbsent(assetPath, path -> {
+			try {
+				InputStream is = context.getAssets().open(path);
+				try (is) {
+					// repeat=true (GL_REPEAT wrap): the fixed-texture
+					// shader samples with mod(s + 1, 2) — with the default
+					// CLAMP_TO_EDGE the first stipple window would show
+					// only the tile's right edge. REPEAT makes the pattern
+					// period exactly `stipple` px with the tile filling it.
+					return new TextureItem(CanvasAdapter.decodeBitmap(is), true);
+				}
+			} catch (IOException e) {
+				Log.w(TAG, "Unable to decode line texture asset: " + path, e);
+				return null;
+			}
+		});
+	}
+
 	/**
 	 * Mirrors {@code LayerPath.getStyleBuilderFromMap} — kept here so
 	 * PathLayerManager is self-contained.
 	 */
 	@NonNull
 	protected Style.Builder getStyleBuilder(@Nullable ReadableMap styleMap) {
+		// Kept as an overload for subclasses (e.g. the color-ramp
+		// extension) that override the single-argument form.
+		return getStyleBuilder(styleMap, null);
+	}
+
+	@NonNull
+	protected Style.Builder getStyleBuilder(
+		@Nullable ReadableMap styleMap,
+		@Nullable Context context
+	) {
 		// Hard-coded defaults matching LayerPath.getTypedExportedConstants.
 		double strokeWidth = 4d;
 		String strokeColor = "#ff0000";
@@ -643,6 +1055,8 @@ public class PathLayerManager extends LayerManager<PathLayerManager.PathEntry> {
 		Style.Builder styleBuilder = Style.builder();
 		styleBuilder.strokeWidth((float) strokeWidth);
 		styleBuilder.strokeColor(Color.parseColor(Objects.requireNonNull(strokeColor)));
+
+		boolean patterned = false;
 
 		if (styleMap != null) {
 			if (styleMap.hasKey("fillColor")) {
@@ -680,6 +1094,9 @@ public class PathLayerManager extends LayerManager<PathLayerManager.PathEntry> {
 			}
 			if (styleMap.hasKey("stipple")) {
 				styleBuilder.stipple(styleMap.getInt("stipple"));
+				if (styleMap.getInt("stipple") != 0) {
+					patterned = true;
+				}
 			}
 			if (styleMap.hasKey("stippleColor")) {
 				styleBuilder.stippleColor(Color.parseColor(
@@ -694,6 +1111,23 @@ public class PathLayerManager extends LayerManager<PathLayerManager.PathEntry> {
 			if (styleMap.hasKey("textureRepeat")) {
 				styleBuilder.textureRepeat(styleMap.getBoolean("textureRepeat"));
 			}
+			if (styleMap.hasKey("textureFilePath")) {
+				String textureFilePath = styleMap.getString("textureFilePath");
+				if (textureFilePath != null && !textureFilePath.isEmpty()) {
+					TextureItem texture = context != null
+						? getTextureItem(textureFilePath, context)
+						: null;
+					if (texture != null) {
+						styleBuilder.texture(texture);
+						patterned = true;
+						// A texture without a period would sample with
+						// u_pscale == 0 (degenerate texture coordinates).
+						if (!styleMap.hasKey("stipple")) {
+							styleBuilder.stipple(64);
+						}
+					}
+				}
+			}
 			if (styleMap.hasKey("heightOffset")) {
 				styleBuilder.heightOffset((float) styleMap.getDouble("heightOffset"));
 			}
@@ -703,6 +1137,18 @@ public class PathLayerManager extends LayerManager<PathLayerManager.PathEntry> {
 			if (styleMap.hasKey("transparent")) {
 				styleBuilder.transparent(styleMap.getBoolean("transparent"));
 			}
+		}
+
+		// The engine's LineTexBucket computes the extrusion width as
+		// `lb.scale * width / s` with s = f / (f / 4) = 4 for vector
+		// layers (UNSCALE_COORD = 4), while solid LineBuckets use
+		// `width / sqrt(div)` with div = 4 → width / 2. Patterned styles
+		// therefore render at HALF the solid width for the same
+		// strokeWidth — compensate here so textured/stippled paths match
+		// solid ones exactly. TEXLINE buckets only ever serve vector
+		// layers, so the factor is zoom-invariant and exact.
+		if (patterned) {
+			styleBuilder.strokeWidth((float) (strokeWidth * 2.0));
 		}
 
 		return styleBuilder;
@@ -733,15 +1179,37 @@ public class PathLayerManager extends LayerManager<PathLayerManager.PathEntry> {
 	/**
 	 * Draws LineDrawable segments onto the shared VectorLayer.
 	 * Mirrors {@code LayerPath.drawLineForCoordinates}.
+	 *
+	 * Patterned styles (texture / stipple) are drawn as ONE drawable
+	 * spanning all coordinates: the engine accumulates the texture/dash
+	 * length per drawable, so per-segment drawables would restart the
+	 * pattern at every segment and crumble at low zoom (segments shorter
+	 * than the pattern period on screen).
 	 */
 	protected void drawSegments(
 		@NonNull Coordinate[] jtsCoordinates,
-		@NonNull Style.Builder styleBuilder,
+		@NonNull Style style,
 		@NonNull String entryUuid,
 		@NonNull VectorLayer vectorLayer,
 		@NonNull PathEntry entry
 	) {
-		Style style = styleBuilder.build();
+		entry.lastStyle = style;
+
+		if (style.texture != null || style.stipple != 0) {
+			double[] coords = new double[jtsCoordinates.length * 2];
+			int c = 0;
+			for (Coordinate jts : jtsCoordinates) {
+				coords[c++] = jts.x;
+				coords[c++] = jts.y;
+			}
+			LineDrawable drawable = new LineDrawable(coords, style);
+			vectorLayer.add(drawable);
+			drawableToEntry.put(drawable, entryUuid);
+			drawable.setPriority(entry.positionIndex);
+			entry.drawables.add(drawable);
+			return;
+		}
+
 		for (int i = 0; i < jtsCoordinates.length; i++) {
 			if (i != 0) {
 				double[] segment = new double[4];
@@ -863,6 +1331,10 @@ public class PathLayerManager extends LayerManager<PathLayerManager.PathEntry> {
 
 	@Override
 	protected void destroy() {
+		if (frameCallbackRegistered) {
+			frameCallbackRegistered = false;
+			ScreenAnchorRegistry.unregister(nativeNodeHandle, screenAnchorFrameCallback);
+		}
 		drawableToEntry.clear();
 		super.destroy();
 	}

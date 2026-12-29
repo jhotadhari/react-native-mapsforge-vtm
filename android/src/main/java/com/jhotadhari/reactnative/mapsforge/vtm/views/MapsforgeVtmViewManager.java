@@ -4,7 +4,6 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
 import com.facebook.react.bridge.ReadableArray;
-import com.facebook.react.bridge.ReadableMap;
 import com.facebook.react.module.annotations.ReactModule;
 import com.facebook.react.uimanager.SimpleViewManager;
 import com.facebook.react.uimanager.ThemedReactContext;
@@ -201,11 +200,11 @@ public class MapsforgeVtmViewManager extends SimpleViewManager<MapsforgeVtmView>
 		}
 	}
 
-	@ReactProp( name = "gnssFilter" )
+	@ReactProp( name = "compassEnabled" )
 	@Override
-	public void setGnssFilter( MapsforgeVtmView view, @Nullable ReadableMap value ) {
+	public void setCompassEnabled( MapsforgeVtmView view, boolean value ) {
 		if ( view != null ) {
-			view.setGnssFilter( value );
+			view.setCompassEnabled( value );
 		}
 	}
 

@@ -83,6 +83,18 @@ are all optional — omitted fields stay as-is.
 Backoff: 10ms → 500ms. Returns `null` immediately if `hasDataAtPosition` is
 false (ocean, missing tile), avoiding pointless retries.
 
+### Tile memory
+
+| Method | Signature | Description |
+|---|---|---|
+| `pruneTileMemoryCache` | `(maxTiles: number) => Promise<void>` | Reduce the in-memory tile cache of every tile layer to `maxTiles`, dropping the tiles farthest from the map position first |
+| `clearTileMemoryCache` | `() => Promise<void>` | Empty the in-memory tile caches of all tile layers |
+
+Caches on disk are not touched. The upload buffers of the GL thread are shared
+by all maps and have their own functions: `setNativeBufferPoolLimit(maxBytes)`
+limits what is kept between frames, `trimNativeBufferPool()` releases the unused
+buffers with the next frame.
+
 ## createMapHandleRegistry()
 
 A simple `wire`/`unwire` singleton — no event emitter, no multi-subscriber.

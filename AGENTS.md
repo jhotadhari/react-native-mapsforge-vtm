@@ -28,7 +28,7 @@ yarn lint             # eslint over **/*.{js,ts,tsx} (flat config, eslint.config
 yarn format           # prettier . --write
 yarn test             # jest — the only test file is src/__tests__/index.test.tsx and it's a stub (it.todo); don't trust it to catch regressions
 yarn clean            # del-cli android/build example/android/build example/android/app/build lib
-yarn prepare          # bob build — builds lib/ (codegen + module + typescript) from src/, runs on install via "prepare"
+yarn prepare          # bob build — builds lib/ (codegen + module + typescript) from src/; run it after the first install, Yarn 3 doesn't
 
 yarn example start    # Metro for the example app
 yarn example android  # build & run the example app on a connected device/emulator
@@ -44,6 +44,11 @@ PRs and branch pushes do not get CI; test locally before pushing.
 Prettier config (`.prettierrc`): **tabs** (not spaces), 80 char print width, plugins
 `prettier-plugin-embed` and `prettier-plugin-multiline-arrays`. The `multilineArraysWrapThreshold: 2`
 means arrays with 2+ elements get one-element-per-line formatting.
+
+Git worktrees go to `.claude/worktrees/<name>`, which Git, ESLint, TypeScript, Prettier, Jest and Metro ignore in the
+main checkout. To set one up: copy the files listed in `.worktreeinclude` from the main checkout, then `yarn` and
+`yarn prepare`. Don't copy `node_modules/`, `build/`, `.gradle/` or `.cxx/`: they can hold absolute paths. All worktrees
+share the Git hooks, and lefthook writes the path of the checkout that was installed last into them.
 
 Dependencies already dropped (don't re-add): `simplify` (commit `39c8833`) and `savitzky-golay`
 (commit `f5ade2e`).
@@ -163,7 +168,7 @@ shared base types: `ResponseBase`, `ErrorBase`, `ErrorWithErrorMsg`, `Position`)
 `createMapHandle(nativeNodeHandle)` (`src/compose/createMapHandle.ts`) is a **non-hook factory** that
 builds the imperative map-control + elevation API object from a concrete view tag, so non-React code
 (Redux thunks, services) can control the map. The returned object is **flat**; the Camera / Animation /
-Bounds / Elevation groupings below are conceptual:
+Bounds / Elevation / Tile memory groupings below are conceptual:
 
 ```
 createMapHandle(handle)
@@ -171,8 +176,9 @@ createMapHandle(handle)
   │            setBearing/rotateTo, resetNorth, resetNorthPitch, setRoll
   ├── Animation: easeTo, flyTo          (animateTo is an internal helper, not exposed)
   ├── Bounds:   fitBounds/setBounds, flyToBounds, panInsideBounds, panInside
-  └── Elevation: getAltitudeAtPosition, hasDataAtPosition, isTileCached,
-                 setCacheCapacity, getAltitudeAtPositionRetry
+  ├── Elevation: getAltitudeAtPosition, hasDataAtPosition, isTileCached,
+  │              setCacheCapacity, getAltitudeAtPositionRetry
+  └── Tile memory: pruneTileMemoryCache, clearTileMemoryCache
 ```
 
 `useMap` (`src/compose/useMap.ts`) delegates to `createMapHandle` and adds only `getDebugLayerDump()`
@@ -192,8 +198,13 @@ interpolation). Mutates the input array in place and returns it.
 `hasDataAtPosition` (catches → `false`), `isTileCached?` (catches → `false`, never preloads),
 `setCacheCapacity?` (**throws**).
 
-**`EnrichCoordinatesOptions`:** `maxCacheCapacity` (default 50), `keepCacheCapacity`,
-`onProgress`, `signal` (AbortSignal), `fallbackElevation`.
+**`EnrichCoordinatesOptions`:** `maxCacheCapacity` (default 50), `batchSize` (default 4), `keepCacheCapacity`,
+`onProgress`, `signal` (AbortSignal), `fallbackElevation`, `interpolateMissing`
+(default `false`), `interpolateMaxGapMeters` (default `Infinity`). With
+`interpolateMissing`, coordinates that received the fallback (no-data tiles, void
+pixels, fence timeouts) are filled from their nearest valid neighbours: linear
+along-track (haversine) interpolation for bounded runs, carry-nearest for
+leading/trailing runs — skipped on abort and capped by `interpolateMaxGapMeters`.
 
 **`getAltitudeAtPositionRetry(lng, lat, opts?)`:** exponential-backoff retry wrapper that checks
 `hasDataAtPosition` first (returns `null` immediately for ocean/missing tiles).

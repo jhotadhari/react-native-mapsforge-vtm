@@ -12,7 +12,6 @@ import androidx.fragment.app.FragmentActivity;
 
 import com.facebook.react.bridge.Arguments;
 import com.facebook.react.bridge.ReadableArray;
-import com.facebook.react.bridge.ReadableMap;
 import com.facebook.react.bridge.WritableMap;
 import com.facebook.react.uimanager.ThemedReactContext;
 import com.facebook.react.uimanager.UIManagerHelper;
@@ -66,7 +65,7 @@ public class MapsforgeVtmView extends LinearLayout {
 	private double minRoll;
 	private double maxRoll;
 	private boolean emitsMapUpdateEvents;
-	private ReadableMap gnssFilter;
+	private boolean compassEnabled;
 
 	public MapsforgeVtmView( ThemedReactContext context ) { super(context); }
 
@@ -525,25 +524,24 @@ public class MapsforgeVtmView extends LinearLayout {
 		return emitsMapUpdateEvents;
 	}
 
-	public void setGnssFilter( @Nullable ReadableMap gnssFilter ) {
-		this.gnssFilter = gnssFilter;
+	public void setCompassEnabled( boolean compassEnabled ) {
+		this.compassEnabled = compassEnabled;
 		if ( null != mapFragment ) {
-			mapFragment.updateGnssFilter();
+			mapFragment.updateCompassEnabled();
 		}
 	}
 
-	@Nullable
-	public ReadableMap getGnssFilter() {
-		return gnssFilter;
+	public boolean getCompassEnabled() {
+		return compassEnabled;
 	}
 
 	/**
-	 * Emit a {@code onGnssPosition} event to JS.
-	 * Called from {@link com.jhotadhari.reactnative.mapsforge.vtm.gnss.GnssManager}
-	 * on each qualifying GNSS position.
+	 * Emit a {@code onDeviceAzimuth} event to JS.
+	 * Called from {@link com.jhotadhari.reactnative.mapsforge.vtm.gnss.CompassManager}
+	 * on azimuth changes (throttled, whole degrees).
 	 */
-	public void emitGnssPosition( WritableMap payload ) {
-		emitMapEvent( "onGnssPosition", payload );
+	public void emitDeviceAzimuth( WritableMap payload ) {
+		emitMapEvent( "onDeviceAzimuth", payload );
 	}
 
 	public void createFragment() {

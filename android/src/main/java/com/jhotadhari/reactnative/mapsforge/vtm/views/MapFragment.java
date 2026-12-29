@@ -1,6 +1,7 @@
 package com.jhotadhari.reactnative.mapsforge.vtm.views;
 
 import android.content.Context;
+import android.hardware.SensorManager;
 import android.location.LocationManager;
 import android.os.Bundle;
 import android.util.Log;
@@ -21,7 +22,7 @@ import com.facebook.react.bridge.WritableMap;
 import com.jhotadhari.reactnative.mapsforge.vtm.R;
 import com.jhotadhari.reactnative.mapsforge.vtm.Utils;
 import com.jhotadhari.reactnative.mapsforge.vtm.layer.HitTestLayer;
-import com.jhotadhari.reactnative.mapsforge.vtm.gnss.GnssManager;
+import com.jhotadhari.reactnative.mapsforge.vtm.gnss.CompassManager;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -42,8 +43,21 @@ public class MapFragment extends Fragment {
 
 	private HitTestLayer gestureLayer;
 
-	private GnssManager gnssManager;
+	private CompassManager compassManager;
 
+	/**
+	 * The map view this fragment belongs to, and its id, for {@link #onDestroy()}.
+	 * When Android destroys the activity, the fragment has already lost its view
+	 * by then, and {@link #getMapsforgeVtmView()} returns null.
+	 */
+	@Nullable
+	private MapsforgeVtmView ownerView;
+	private int ownerHandle;
+
+	void setOwner( @Nullable MapsforgeVtmView view ) {
+		ownerView = view;
+		ownerHandle = view != null ? view.getId() : 0;
+	}
 
 
 	public MapView getMapView() {
@@ -57,6 +71,7 @@ public class MapFragment extends Fragment {
 
 	@Override
 	public void onViewCreated( @NonNull View view, Bundle savedInstanceState ) {
+		setOwner( getMapsforgeVtmView() );
 		createMapView( view );
 		WritableMap payload = Arguments.createMap();
 		if ( null != getMapsforgeVtmView() ) {
@@ -81,6 +96,10 @@ public class MapFragment extends Fragment {
 			updateViewportValue( "roll" );
 			updateInteractionEnabled();
 			updateUpdateListener();
+			// Re-apply the stored compassEnabled prop — the prop can
+			// arrive before this fragment exists (cold start / surface
+			// recreation race).
+			updateCompassEnabled();
 			bindGestureLayer();
 		} catch ( Exception e ) {
 			e.printStackTrace();
@@ -392,39 +411,38 @@ public class MapFragment extends Fragment {
 	}
 
 	/**
-	 * Start or stop the GNSS position filter based on the current
-	 * {@code gnssFilter} prop on the parent {@link MapsforgeVtmView}.
+	 * Start or stop the device-compass sensor based on the current
+	 * {@code compassEnabled} prop on the parent {@link MapsforgeVtmView}.
 	 */
-	public void updateGnssFilter() {
+	public void updateCompassEnabled() {
 		MapsforgeVtmView parent = getMapsforgeVtmView();
 		if ( null == parent ) return;
 
 		// Stop any existing listener first.
-		if ( null != gnssManager ) {
-			gnssManager.stop();
-			gnssManager = null;
+		if ( null != compassManager ) {
+			compassManager.stop();
+			compassManager = null;
 		}
 
-		ReadableMap filter = parent.getGnssFilter();
-		if ( null == filter ) return;
+		if ( !parent.getCompassEnabled() ) return;
 
 		Context ctx = getContext();
 		if ( null == ctx ) return;
 
-		LocationManager lm = (LocationManager) ctx.getSystemService( Context.LOCATION_SERVICE );
-		if ( null == lm ) return;
+		SensorManager sm = (SensorManager) ctx.getSystemService( Context.SENSOR_SERVICE );
+		if ( null == sm ) return;
 
-		com.jhotadhari.reactnative.mapsforge.vtm.ElevationReader reader =
-			com.jhotadhari.reactnative.mapsforge.vtm.modules.MapContainer.getElevationReader(
-				parent.getId(), parent.getReactContext() );
-
-		gnssManager = GnssManager.create(
-			lm, filter, reader,
-			payload -> parent.emitGnssPosition( payload )
+		compassManager = CompassManager.create(
+			sm,
+			azimuth -> {
+				WritableMap payload = Arguments.createMap();
+				payload.putDouble( "azimuth", azimuth );
+				parent.emitDeviceAzimuth( payload );
+			}
 		);
 
-		if ( null != gnssManager ) {
-			gnssManager.start();
+		if ( null != compassManager ) {
+			compassManager.start();
 		}
 	}
 
@@ -471,22 +489,32 @@ public class MapFragment extends Fragment {
 	@Override
 	public void onDestroy() {
 		unbindUpdateListener();
-		if ( null != gnssManager ) {
-			gnssManager.stop();
-			gnssManager = null;
+		if ( null != compassManager ) {
+			compassManager.stop();
+			compassManager = null;
 		}
 		// Tear down LayerManagers FIRST — they need a live mapView to remove
 		// their shared layers from mapView.map().layers(). Then tear down the
 		// MapMutationQueue so pending layer mutations don't hang. Only then
 		// destroy the mapView itself.
-		MapsforgeVtmView parent = getMapsforgeVtmView();
-		int handle = parent != null ? parent.getId() : 0;
+		MapsforgeVtmView parent = ownerView;
+		int handle = ownerHandle;
+		// This may run twice: MapsforgeVtmView.destroy() calls it directly.
+		setOwner( null );
 		if ( parent != null ) {
 			com.jhotadhari.reactnative.mapsforge.vtm.layer.LayerManager.removeAll( handle );
+			// Tear down any per-frame screen-anchor callbacks while the
+			// mapView (and its event dispatcher) is still alive.
+			if ( mapView != null ) {
+				com.jhotadhari.reactnative.mapsforge.vtm.ScreenAnchorRegistry.clear( handle, mapView );
+			}
 			com.jhotadhari.reactnative.mapsforge.vtm.MapMutationQueue.remove( handle );
 			com.jhotadhari.reactnative.mapsforge.vtm.modules.MapContainer.removeElevationReader( handle, parent.getReactContext() );
+			// The native library only exists in apps that use reanimated.
+			if ( com.jhotadhari.reactnative.mapsforge.vtm.MapPositionWriter.isAvailable() ) {
 				com.jhotadhari.reactnative.mapsforge.vtm.MapPositionWriter
 					.nativeReleaseWriter( handle );
+			}
 		}
 
 		if ( mapView != null ) {
