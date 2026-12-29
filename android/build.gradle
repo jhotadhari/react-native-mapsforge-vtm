@@ -103,22 +103,18 @@ dependencies {
 
   // vtm https://github.com/mapsforge/vtm/blob/master/docs/Integration.md
   //
-  // Vendored jars, built from upstream master at cda63605 without patches of
-  // ours (see libs/vtm-master-cda63605/README.md).  Not a release: we need
-  // changes made after 0.31.0, and vtm has no published artifacts since then
-  // (the JitPack build is broken, Maven publishing was disabled after the
-  // OSSRH end-of-life).  TODO: swap back to coordinates when upstream
-  // publishes 0.32.0 or later.
-  implementation files('libs/vtm-master-cda63605/vtm-master-cda63605.jar')
-  implementation files('libs/vtm-master-cda63605/vtm-themes-master-cda63605.jar')
+  // Vendored jars, built from the fork with 3D terrain and globe (see the README
+  // next to them). vtm has no published artifacts since 0.31.0.
+  implementation files('libs/vtm-terrain-0355fe3a/vtm-terrain-0355fe3a.jar')
+  implementation files('libs/vtm-terrain-0355fe3a/vtm-themes-terrain-0355fe3a.jar')
   implementation 'androidx.documentfile:documentfile:1.1.0'
 
   // vtm Android
-  runtimeOnly files('libs/vtm-master-cda63605/vtm-android-master-cda63605-natives-armeabi-v7a.jar')
-  runtimeOnly files('libs/vtm-master-cda63605/vtm-android-master-cda63605-natives-arm64-v8a.jar')
-  runtimeOnly files('libs/vtm-master-cda63605/vtm-android-master-cda63605-natives-x86.jar')
-  runtimeOnly files('libs/vtm-master-cda63605/vtm-android-master-cda63605-natives-x86_64.jar')
-  implementation files('libs/vtm-master-cda63605/vtm-android-master-cda63605.jar')
+  runtimeOnly files('libs/vtm-terrain-0355fe3a/vtm-android-terrain-0355fe3a-natives-armeabi-v7a.jar')
+  runtimeOnly files('libs/vtm-terrain-0355fe3a/vtm-android-terrain-0355fe3a-natives-arm64-v8a.jar')
+  runtimeOnly files('libs/vtm-terrain-0355fe3a/vtm-android-terrain-0355fe3a-natives-x86.jar')
+  runtimeOnly files('libs/vtm-terrain-0355fe3a/vtm-android-terrain-0355fe3a-natives-x86_64.jar')
+  implementation files('libs/vtm-terrain-0355fe3a/vtm-android-terrain-0355fe3a.jar')
   implementation 'com.caverock:androidsvg:1.4'
 
 //	// vtm Android (libGDX)
@@ -132,20 +128,20 @@ dependencies {
 //	implementation 'com.badlogicgames.gdx:gdx-backend-android:1.11.0'
 
   // vtm JTS overlays
-  implementation files('libs/vtm-master-cda63605/vtm-jts-master-cda63605.jar')
+  implementation files('libs/vtm-terrain-0355fe3a/vtm-jts-terrain-0355fe3a.jar')
   implementation 'org.locationtech.jts:jts-core:1.20.0'
   // vtm Online tiles
-  implementation files('libs/vtm-master-cda63605/vtm-http-master-cda63605.jar')
+  implementation files('libs/vtm-terrain-0355fe3a/vtm-http-terrain-0355fe3a.jar')
   implementation 'com.squareup.okhttp3:okhttp:4.12.0'
   implementation 'com.squareup.okio:okio:3.12.0'
   // vtm MBTiles
-  implementation files('libs/vtm-master-cda63605/vtm-android-mvt-master-cda63605.jar')
-  implementation files('libs/vtm-master-cda63605/vtm-mvt-master-cda63605.jar')
+  implementation files('libs/vtm-terrain-0355fe3a/vtm-android-mvt-terrain-0355fe3a.jar')
+  implementation files('libs/vtm-terrain-0355fe3a/vtm-mvt-terrain-0355fe3a.jar')
   implementation 'com.google.protobuf:protobuf-java:3.25.8'
   implementation 'io.github.ci-cmg:mapbox-vector-tile:4.0.6'
   // vtm Hillshading
   // mapsforge: keep the version that the vendored vtm is built against.
-  implementation files('libs/vtm-master-cda63605/vtm-hillshading-master-cda63605.jar')
+  implementation files('libs/vtm-terrain-0355fe3a/vtm-hillshading-terrain-0355fe3a.jar')
   implementation 'com.github.mapsforge.mapsforge:mapsforge-core:0.30.0'
   implementation 'com.github.mapsforge.mapsforge:mapsforge-map:0.30.0'
   implementation 'com.github.mapsforge.mapsforge:mapsforge-map-android:0.30.0'
