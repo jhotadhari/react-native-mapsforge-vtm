@@ -85,6 +85,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **Removed tile layers were never released** — removing a `LayerMapsforge`,
+  `LayerBitmapTile` or `LayerHillshading` (e.g. toggling its visibility) left
+  its four tile loader threads running, which kept the layer's tiles and GL
+  buffers in memory (about 67 MB per toggle of a mapsforge layer, measured on
+  a Pixel 6 Pro) and its disk cache open. The render theme's pattern textures
+  and the label layer's text textures leaked as well. All of it is now released once the loader threads ended,
+  for `LayerMBTilesBitmap` too.
 - **Patterned path styles rendered at half the solid width** — the engine's
   `LineTexBucket` computes the extrusion width as `width / s` (`s = 4` for
   vector layers) while solid `LineBucket`s use `width / sqrt(div)` (`div = 4`),

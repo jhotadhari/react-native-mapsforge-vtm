@@ -1,12 +1,30 @@
 package com.jhotadhari.reactnative.mapsforge.vtm;
 
+import android.os.Handler;
+import android.os.Looper;
 import android.util.Log;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.annotation.VisibleForTesting;
 
 import org.oscim.android.MapView;
 import org.oscim.layers.Layer;
+import org.oscim.layers.tile.TileLayer;
+import org.oscim.layers.tile.TileLayerShutdown;
+import org.oscim.layers.tile.vector.VectorTileLayer;
+import org.oscim.layers.tile.vector.labeling.LabelLayer;
+import org.oscim.renderer.BucketRenderer;
+import org.oscim.renderer.LayerRenderer;
+import org.oscim.renderer.bucket.TextureItem;
+import org.oscim.theme.IRenderTheme;
+import org.oscim.theme.RenderTheme;
+import org.oscim.theme.rule.Rule;
+import org.oscim.theme.styles.AreaStyle;
+import org.oscim.theme.styles.LineStyle;
+import org.oscim.theme.styles.RenderStyle;
+import org.oscim.tiling.ITileCache;
+import org.oscim.tiling.TileSource;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -16,6 +34,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executor;
+import java.util.concurrent.Executors;
 
 /**
  * Owns the ordering state of the JS-managed layer stack for one map view:
@@ -32,8 +52,27 @@ public class LayerStackController {
 
 	private static final String TAG = "LayerStackController";
 
+	/** Upper bound for waiting on a removed layer's loader threads. */
+	private static final long AWAIT_LOADERS_MS = 15000;
+
+	// Waits for the loader threads of removed layers, one layer at a time.
+	private static final Executor AWAIT_EXECUTOR = Executors.newSingleThreadExecutor( runnable -> {
+		Thread thread = new Thread( runnable, "LayerRelease" );
+		thread.setDaemon( true );
+		return thread;
+	} );
+
 	@NonNull
 	private final MapView mapView;
+
+	@NonNull
+	private final Executor awaitExecutor;
+
+	@NonNull
+	private final Executor uiExecutor;
+
+	/** Set by {@link #clear()}: the map is being torn down. */
+	private volatile boolean mapDestroyed = false;
 
 	// All JS-managed layers currently on this map (uuid -> Layer). Updated only
 	// during flush, after the map manipulation is complete, so it always
@@ -89,7 +128,18 @@ public class LayerStackController {
 	}
 
 	public LayerStackController( @NonNull MapView mapView ) {
+		this( mapView, AWAIT_EXECUTOR, new Handler( Looper.getMainLooper() )::post );
+	}
+
+	@VisibleForTesting
+	LayerStackController(
+		@NonNull MapView mapView,
+		@NonNull Executor awaitExecutor,
+		@NonNull Executor uiExecutor
+	) {
 		this.mapView = mapView;
+		this.awaitExecutor = awaitExecutor;
+		this.uiExecutor = uiExecutor;
 	}
 
 	// ── Registry (thread-safe reads, UI-thread writes) ─────────────────
@@ -120,8 +170,8 @@ public class LayerStackController {
 	}
 
 	/**
-	 * Removes all listed layers from the map (bulk teardown step of a flush).
-	 * UI-thread only.
+	 * Removes all listed layers from the map (bulk teardown step of a flush)
+	 * and releases their resources. UI-thread only.
 	 */
 	public void removeAll( @NonNull Set<String> removeUuids ) {
 		if ( removeUuids.isEmpty() ) {
@@ -139,11 +189,19 @@ public class LayerStackController {
 				mapView.map().layers().remove( i );
 			}
 		}
+		List<Layer> removedLayers = new ArrayList<>();
 		for ( String uuid : removeUuids ) {
-			knownLayers.remove( uuid );
+			Layer removed = knownLayers.remove( uuid );
+			if ( removed != null ) {
+				removedLayers.add( removed );
+			}
 			// A re-added fragment with the same deterministic uuid must be
 			// treated as genuinely new again (re-receive CLEAR_EVENT).
 			previouslyReorderedUuids.remove( uuid );
+		}
+		// Only after ALL of them are off the map.
+		for ( Layer removed : removedLayers ) {
+			releaseLayer( removed );
 		}
 	}
 
@@ -308,11 +366,13 @@ public class LayerStackController {
 		previouslyReorderedUuids.remove( uuid );
 		if ( layer != null && mapView.map() != null ) {
 			mapView.map().layers().remove( layer );
+			releaseLayer( layer );
 		}
 	}
 
-	/** Clears all registry + self-check state. UI-thread only. */
+	/** Clears all registry + self-check state (map teardown). UI-thread only. */
 	public void clear() {
+		mapDestroyed = true;
 		knownLayers.clear();
 		previouslyReorderedUuids.clear();
 		lastVerifyResult = null;
@@ -320,6 +380,132 @@ public class LayerStackController {
 	}
 
 	// ── Internal helpers ────────────────────────────────────────────────
+
+	/**
+	 * Releases what a permanently removed layer still holds.
+	 *
+	 * <p>vtm's {@code Layers.remove()} only unbinds listeners. It never calls
+	 * {@code onDetach()} (only a full map destroy does), so the loader threads
+	 * of a removed tile layer would wait forever, and keep the layer's tiles,
+	 * tile source and GL buffers alive with them.
+	 *
+	 * <p>The loader threads are signalled here, awaited on a background thread,
+	 * and only then the rest is released, back on the UI thread. Otherwise the
+	 * tiles would be cleared while a loader is still filling them.
+	 *
+	 * <p>Must NOT be called for a remove + re-add (see
+	 * {@link #reorderMinimalMoves}): the layer can't be reused. UI-thread only.
+	 */
+	private void releaseLayer( @NonNull Layer layer ) {
+		if ( layer instanceof LabelLayer ) {
+			// Unlocks the parent layer's tiles that the labels still use.
+			guarded( layer::onDetach );
+			// The label textures and buffers of the last drawn frame. On the GL
+			// thread, i.e. between frames: the next one won't include the layer,
+			// while a running one would crash on the cleared buffers.
+			LayerRenderer renderer = layer.getRenderer();
+			if ( renderer instanceof BucketRenderer ) {
+				mapView.queueEvent( () -> {
+					if ( mapDestroyed ) {
+						return;
+					}
+					synchronized ( renderer ) {
+						guarded( () -> clearBuckets( (BucketRenderer) renderer ) );
+					}
+				} );
+			}
+			return;
+		}
+		if ( !( layer instanceof TileLayer ) ) {
+			return;
+		}
+		TileLayer tileLayer = (TileLayer) layer;
+		guarded( () -> TileLayerShutdown.stopLoaders( tileLayer ) );
+		awaitExecutor.execute( () -> {
+			try {
+				if ( !TileLayerShutdown.awaitLoaders( tileLayer, AWAIT_LOADERS_MS ) ) {
+					Log.w( TAG, "Loader threads of a removed layer are still busy" );
+				}
+			} catch ( InterruptedException e ) {
+				Thread.currentThread().interrupt();
+			}
+			uiExecutor.execute( () -> finishRelease( tileLayer ) );
+		} );
+	}
+
+	/**
+	 * {@code renderer.buckets.clear()}, by reflection: extensions may shadow
+	 * {@code RenderBuckets} (see strip-vtm-classes.gradle), and then the class
+	 * is missing from this library's compile classpath.
+	 */
+	private static void clearBuckets( @NonNull BucketRenderer renderer ) {
+		try {
+			Object buckets = BucketRenderer.class.getField( "buckets" ).get( renderer );
+			buckets.getClass().getMethod( "clear" ).invoke( buckets );
+		} catch ( ReflectiveOperationException e ) {
+			Log.w( TAG, "Clearing the buckets of a removed layer failed", e );
+		}
+	}
+
+	private void finishRelease( @NonNull TileLayer tileLayer ) {
+		// With the map its GL context is gone too. Handing buffers of the old
+		// context to vtm's static pools could then break the next map.
+		if ( !mapDestroyed ) {
+			// Before onDetach(): BitmapTileLayer.onDetach() empties the texture
+			// pool that the tiles are handed back to here.
+			guarded( tileLayer::clearTileMemoryCache );
+			if ( tileLayer instanceof VectorTileLayer ) {
+				guarded( () -> disposeThemeTextures( ( (VectorTileLayer) tileLayer ).getTheme() ) );
+			}
+		}
+		// Closes the tile source.
+		guarded( tileLayer::onDetach );
+		// The disk cache is ours, vtm doesn't close it.
+		TileSource tileSource = tileLayer.getTileSource();
+		ITileCache tileCache = tileSource != null ? tileSource.tileCache : null;
+		if ( tileCache instanceof SizeLimitedTileCache ) {
+			( (SizeLimitedTileCache) tileCache ).dispose();
+		}
+	}
+
+	/**
+	 * Frees the GL textures of the theme's area and line patterns, which
+	 * {@code IRenderTheme.dispose()} doesn't do. Every layer loads its own theme
+	 * instance, so nothing else uses them.
+	 */
+	@VisibleForTesting
+	static void disposeThemeTextures( @Nullable IRenderTheme theme ) {
+		if ( !( theme instanceof RenderTheme ) ) {
+			return;
+		}
+		( (RenderTheme) theme ).traverseRules( new Rule.RuleVisitor() {
+			@Override
+			public void apply( Rule rule ) {
+				for ( RenderStyle style : rule.styles ) {
+					TextureItem texture = null;
+					if ( style instanceof AreaStyle ) {
+						texture = ( (AreaStyle) style ).texture;
+					} else if ( style instanceof LineStyle ) {
+						texture = ( (LineStyle) style ).texture;
+					}
+					if ( texture != null ) {
+						// Styles may share a texture: disposing twice is a no-op.
+						texture.dispose();
+					}
+				}
+				super.apply( rule );
+			}
+		} );
+	}
+
+	/** A failing release must not abort the flush: the layer is already off the map. */
+	private static void guarded( @NonNull Runnable step ) {
+		try {
+			step.run();
+		} catch ( RuntimeException e ) {
+			Log.w( TAG, "Releasing a removed layer failed", e );
+		}
+	}
 
 	/**
 	 * Reorders mapView's layers to match orderedLayers using the minimum number of

@@ -124,13 +124,25 @@ public class SizeLimitedTileCache implements ITileCache {
 	private long saveCount;
 	private long evictCount;
 
+	/**
+	 * Stops the worker thread, which then closes the database. Returns
+	 * immediately (safe on the UI thread). Later reads miss, later writes are
+	 * skipped.
+	 */
 	public void dispose() {
 		closed = true;
+		worker.interrupt();
+	}
+
+	/** Runs on the worker thread, as its last step. */
+	private void closeDatabase() {
 		synchronized (dbLock) {
-			if (database != null && database.isOpen()) {
+			ready = false;
+			if (database != null) {
 				try {
 					database.close();
-				} catch (Exception ignored) {
+				} catch (Exception e) {
+					Log.w(TAG, "close failed: " + e);
 				}
 				database = null;
 			}
@@ -149,6 +161,7 @@ public class SizeLimitedTileCache implements ITileCache {
 			public void run() {
 				initialize(appContext, dbPath);
 				trimLoop();
+				closeDatabase();
 			}
 		}, "SizeLimitedTileCache");
 		worker.setDaemon(true);

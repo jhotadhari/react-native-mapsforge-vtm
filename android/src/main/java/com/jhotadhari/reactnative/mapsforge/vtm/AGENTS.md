@@ -96,6 +96,11 @@ Two **sanctioned exceptions** bypass the queue:
 - `LayerHelper.addLayerAsync` / `removeLayerAsync` are the API — they enqueue into
   `MapMutationQueue`. The old synchronous `addLayer`/`removeLayer` methods were removed (breaking change).
 
+- vtm's `Layers.remove()` does NOT call `onDetach()`. `LayerStackController.releaseLayer()` does, for
+  every permanently removed tile/label layer: signal the loader threads (UI thread), await them
+  (`LayerRelease` thread), then clear tiles, theme textures, detach, dispose the disk cache (UI thread).
+  Don't detach in the modules, and never for a remove + re-add (reorder): a detached tile layer is dead.
+
 **Read-only / non-layers-mutating on the native-modules thread:**
 - `LayerHelper.getLayer()` / `getLayers()` — reads `MapMutationQueue.getKnownLayers()` (ConcurrentHashMap).
 - `LayerZoomBoundsHelper.removeUpdateListener()` — `mapView.map().events.unbind()`.
