@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- **3D terrain and globe** — `terrainEnabled`, `globeEnabled`,
+  `heightMultiplier`, `terrainHgtDirPath` and `onTerrainLowMemory` on
+  `MapContainer`. See [MapContainer](docs/components/map-container.md).
+- **`shadowedClassOrigins` for extensions** — `strip-vtm-classes.gradle` stops
+  the build when an extension replaces a vtm class with a copy of another
+  version.
+
+### Changed
+
+- **The bundled vtm is a fork** — upstream master at `8f26d718` with the branch
+  `feature/terrain` of [jhotadhari/vtm](https://github.com/jhotadhari/vtm).
+  Extensions that shadow `RenderBuckets` have to update their copy: symbols have
+  8 instead of 6 values per vertex.
+
+### Fixed
+
+- **Taps on a turned or tilted map** — paths and shapes were searched with a
+  distance that shrank to almost nothing when the map was turned by 90°.
+
 ## [0.11.0] - 2026-12-29
 
 ### Added

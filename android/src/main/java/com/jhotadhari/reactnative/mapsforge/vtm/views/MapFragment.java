@@ -45,6 +45,8 @@ public class MapFragment extends Fragment {
 
 	private CompassManager compassManager;
 
+	private TerrainController terrainController;
+
 	/**
 	 * The map view this fragment belongs to, and its id, for {@link #onDestroy()}.
 	 * When Android destroys the activity, the fragment has already lost its view
@@ -101,6 +103,7 @@ public class MapFragment extends Fragment {
 			// recreation race).
 			updateCompassEnabled();
 			bindGestureLayer();
+			updateTerrain();
 		} catch ( Exception e ) {
 			e.printStackTrace();
 			emitError( e.getMessage() );
@@ -410,6 +413,23 @@ public class MapFragment extends Fragment {
 
 	}
 
+	/** Applies the 3D props of the parent view. */
+	public void updateTerrain() {
+		MapsforgeVtmView parent = getMapsforgeVtmView();
+		if ( null == mapView || null == parent ) {
+			return;
+		}
+		if ( null == terrainController ) {
+			terrainController = new TerrainController( mapView, parent.getId(), () -> {
+				MapsforgeVtmView view = getMapsforgeVtmView();
+				if ( null != view ) {
+					view.emitMapEvent( "onTerrainLowMemory", Arguments.createMap() );
+				}
+			} );
+		}
+		parent.applyTerrain( terrainController );
+	}
+
 	/**
 	 * Start or stop the device-compass sensor based on the current
 	 * {@code compassEnabled} prop on the parent {@link MapsforgeVtmView}.
@@ -448,6 +468,9 @@ public class MapFragment extends Fragment {
 
 	@Override
 	public void onPause() {
+		if ( null != terrainController ) {
+			terrainController.onPause();
+		}
 		if ( null != mapView && null != getMapsforgeVtmView() ) {
 			mapView.onPause();
 			getMapsforgeVtmView().emitMapEvent( "onPause", getResponseBase() );
@@ -471,6 +494,9 @@ public class MapFragment extends Fragment {
 		super.onResume();
 		if ( null != mapView && null != getMapsforgeVtmView() ) {
 			mapView.onResume();
+			if ( null != terrainController ) {
+				terrainController.onResume();
+			}
 			getMapsforgeVtmView().emitMapEvent( "onResume", getResponseBase() );
 			for ( Layer layer : mapView.map().layers() ) {
 				try {
@@ -489,6 +515,10 @@ public class MapFragment extends Fragment {
 	@Override
 	public void onDestroy() {
 		unbindUpdateListener();
+		if ( null != terrainController ) {
+			terrainController.destroy();
+			terrainController = null;
+		}
 		if ( null != compassManager ) {
 			compassManager.stop();
 			compassManager = null;

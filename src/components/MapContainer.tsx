@@ -76,6 +76,11 @@ const MapContainer = ({
 	onLongPress,
 	compassEnabled = moduleDefaults.compassEnabled,
 	onDeviceAzimuth,
+	terrainEnabled = false,
+	globeEnabled = false,
+	heightMultiplier = 1,
+	terrainHgtDirPath,
+	onTerrainLowMemory,
 }: MapContainerProps & {
 	hgtDirPath?: string | null;
 	triggerEvent?: MutableRefObject<null | ((params: TriggerParams) => void)>;
@@ -251,6 +256,13 @@ const MapContainer = ({
 					isBoolean(compassEnabled) ? compassEnabled : false
 				}
 				onDeviceAzimuth={onDeviceAzimuth ? onDeviceAzimuth : null}
+				terrainEnabled={terrainEnabled}
+				globeEnabled={globeEnabled}
+				heightMultiplier={heightMultiplier}
+				terrainHgtDirPath={terrainHgtDirPath ?? undefined}
+				onTerrainLowMemory={
+					onTerrainLowMemory ? onTerrainLowMemory : null
+				}
 			/>
 			{mapCreated && (
 				<MarkerLayerContext.Provider

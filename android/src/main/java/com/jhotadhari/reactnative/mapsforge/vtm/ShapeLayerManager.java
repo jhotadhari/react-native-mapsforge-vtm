@@ -281,11 +281,15 @@ public class ShapeLayerManager extends LayerManager<ShapeLayerManager.ShapeEntry
 
 		double geoDist = entry.drawable.getGeometry().distance(point);
 		if (geoDist <= threshold) {
+			org.locationtech.jts.geom.Coordinate[] nearestPoints =
+				DistanceOp.nearestPoints(entry.drawable.getGeometry(), point);
+			if (!ScreenHit.isNear(mapView.map().viewport(), nearestPoints[0].x, nearestPoints[0].y,
+					x, y, entry.gestureScreenDistance)) {
+				return null;
+			}
 			WritableMap params = Arguments.createMap();
 			params.putString("uuid", entry.shapeUuid);
 			params.putDouble("distance", geoDist);
-			org.locationtech.jts.geom.Coordinate[] nearestPoints =
-				DistanceOp.nearestPoints(entry.drawable.getGeometry(), point);
 			params.putArray("nearestPoint", Utils.positionToWritableArray(
 				nearestPoints[0].x,
 				nearestPoints[0].y,
@@ -727,10 +731,7 @@ public class ShapeLayerManager extends LayerManager<ShapeLayerManager.ShapeEntry
 	 * Mirrors {@code VectorLayer.getCoordinateDistanceFromScreenDistance}.
 	 */
 	private float getCoordinateDistanceFromScreenDistance(float x, float y, float screenDistance) {
-		return (float) Math.abs(
-			mapView.map().viewport().fromScreenPoint(x, y).getLongitude()
-				- mapView.map().viewport().fromScreenPoint(x + screenDistance, y).getLongitude()
-		);
+		return ScreenHit.toDegrees(mapView.map().viewport(), x, y, screenDistance);
 	}
 
 	@Override

@@ -394,6 +394,10 @@ public class MarkerLayerManager extends LayerManager<MarkerLayerManager.MarkerEn
 		// relative-to-center, which can't be compared against tap
 		// coordinates.
 		viewport.toScreenPoint(entry.markerItem.getPoint(), false, tmpPoint);
+		if (ScreenHit.isHidden(viewport, entry.markerItem.getPoint().getLongitude(),
+				entry.markerItem.getPoint().getLatitude())) {
+			return null;
+		}
 
 		MarkerSymbol symbol = entry.markerItem.getMarker();
 		ItemizedLayer layer = (ItemizedLayer) getSharedLayer(entry.fragmentUuid);

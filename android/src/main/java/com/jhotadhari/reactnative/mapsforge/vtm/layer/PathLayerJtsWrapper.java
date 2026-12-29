@@ -5,6 +5,7 @@ import androidx.annotation.Nullable;
 
 import com.facebook.react.bridge.Arguments;
 import com.facebook.react.bridge.WritableMap;
+import com.jhotadhari.reactnative.mapsforge.vtm.ScreenHit;
 import com.jhotadhari.reactnative.mapsforge.vtm.Utils;
 
 import org.locationtech.jts.geom.Coordinate;
@@ -104,10 +105,7 @@ public class PathLayerJtsWrapper extends org.oscim.layers.vector.PathLayer {
 		}
 
 		// Convert screen-distance threshold to coordinate distance.
-		double coordDistance = Math.abs(
-			mMap.viewport().fromScreenPoint(x, y).getLongitude()
-				- mMap.viewport().fromScreenPoint(x + gestureScreenDistance, y).getLongitude()
-		);
+		double coordDistance = ScreenHit.toDegrees(mMap.viewport(), x, y, gestureScreenDistance);
 
 		// Build JTS LineString and test point for distance-based hit-test.
 		GeoPoint eventPoint = mMap.viewport().fromScreenPoint(x, y);
@@ -126,6 +124,10 @@ public class PathLayerJtsWrapper extends org.oscim.layers.vector.PathLayer {
 		if (distance > coordDistance) {
 			return false;
 		}
+		Coordinate[] nearestPoints = DistanceOp.nearestPoints(lineString, point);
+		if (!ScreenHit.isNear(mMap.viewport(), nearestPoints[0].x, nearestPoints[0].y, x, y, gestureScreenDistance)) {
+			return false;
+		}
 
 		// Build hit-test result payload.
 		WritableMap payload = Arguments.createMap();
@@ -141,7 +143,6 @@ public class PathLayerJtsWrapper extends org.oscim.layers.vector.PathLayer {
 		));
 		payload.putDouble("distance", distance);
 
-		Coordinate[] nearestPoints = DistanceOp.nearestPoints(lineString, point);
 		if (nearestPoints.length >= 1) {
 			payload.putArray("nearestPoint", Utils.positionToWritableArray(
 				nearestPoints[0].x,

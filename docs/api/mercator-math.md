@@ -14,6 +14,9 @@ import {
 } from 'react-native-mapsforge-vtm';
 ```
 
+> These functions calculate for a flat map. With `terrainEnabled` the results
+> are off by the height of the ground, and on the globe they are wrong.
+
 ## Core projection
 
 ### `clampLat(lat: number): number`

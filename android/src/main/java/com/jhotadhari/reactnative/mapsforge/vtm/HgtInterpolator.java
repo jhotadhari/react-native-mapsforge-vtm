@@ -25,15 +25,26 @@ public final class HgtInterpolator {
 	 * @return interpolated elevation in metres, or {@code null} if any corner is void.
 	 */
 	public static Short interpolate(HgtGrid data, double lat, double lng) {
+		double elevation = interpolateExact(data, lat, lng);
+		return Double.isNaN(elevation) ? null : (short) Math.round(elevation);
+	}
+
+	/**
+	 * Like {@link #interpolate}, but not rounded: on 3D terrain whole metres would be visible as
+	 * steps.
+	 *
+	 * @return elevation in metres, or NaN if any corner is void.
+	 */
+	public static double interpolateExact(HgtGrid data, double lat, double lng) {
 		int tileLength = data.size();
 		if (tileLength == 0) {
-			return null;
+			return Double.NaN;
 		}
 
 		// Degenerate / 1×1 tile.
 		if (tileLength <= 1) {
 			short val = data.get(0, 0);
-			return val == SRTM_VOID ? null : val;
+			return val == SRTM_VOID ? Double.NaN : val;
 		}
 
 		int latFloor = (int) Math.floor(lat);
@@ -67,21 +78,21 @@ public final class HgtInterpolator {
 		// Degenerate case: query point landed exactly on a grid intersection.
 		if (rowNorth == rowSouth && colWest == colEast) {
 			short val = data.get(rowNorth, colWest);
-			return val == SRTM_VOID ? null : val;
+			return val == SRTM_VOID ? Double.NaN : val;
 		}
 
 		// Degenerate case: one dimension collapsed (point on a grid line).
 		if (rowNorth == rowSouth) {
 			short w = data.get(rowNorth, colWest);
 			short e = data.get(rowNorth, colEast);
-			if (w == SRTM_VOID || e == SRTM_VOID) return null;
-			return (short) Math.round(w * (1.0 - dx) + e * dx);
+			if (w == SRTM_VOID || e == SRTM_VOID) return Double.NaN;
+			return (w * (1.0 - dx) + e * dx);
 		}
 		if (colWest == colEast) {
 			short n = data.get(rowNorth, colWest);
 			short s = data.get(rowSouth, colWest);
-			if (n == SRTM_VOID || s == SRTM_VOID) return null;
-			return (short) Math.round(n * (1.0 - dy) + s * dy);
+			if (n == SRTM_VOID || s == SRTM_VOID) return Double.NaN;
+			return (n * (1.0 - dy) + s * dy);
 		}
 
 		// Four corner values.
@@ -92,7 +103,7 @@ public final class HgtInterpolator {
 
 		// Refuse to interpolate across void cells.
 		if (fNW == SRTM_VOID || fNE == SRTM_VOID || fSW == SRTM_VOID || fSE == SRTM_VOID) {
-			return null;
+			return Double.NaN;
 		}
 
 		// Standard bilinear interpolation on a uniform grid.
@@ -101,6 +112,6 @@ public final class HgtInterpolator {
 		              + fSW * (1.0 - dx) * dy
 		              + fSE * dx * dy;
 
-		return (short) Math.round(result);
+		return (result);
 	}
 }

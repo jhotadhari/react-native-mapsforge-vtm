@@ -1,0 +1,194 @@
+package com.jhotadhari.reactnative.mapsforge.vtm.views;
+
+import android.app.ActivityManager;
+import android.content.Context;
+import android.os.Handler;
+import android.os.Looper;
+import android.util.Log;
+
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+
+import com.jhotadhari.reactnative.mapsforge.vtm.ElevationReader;
+import com.jhotadhari.reactnative.mapsforge.vtm.MapMutationQueue;
+import com.jhotadhari.reactnative.mapsforge.vtm.Utils;
+
+import org.mapsforge.map.layer.hills.DemFolder;
+import org.oscim.android.MapView;
+import org.oscim.layers.tile.terrain.ElevationSource;
+import org.oscim.layers.tile.terrain.TerrainLayer;
+import org.oscim.layers.tile.terrain.TerrainRenderer;
+
+import java.util.Objects;
+
+/**
+ * 3D terrain and globe of one map. Belongs to the map and not to a layer
+ * component: it changes how all layers are drawn, and has no place in their
+ * order. UI thread only.
+ */
+class TerrainController {
+
+	private static final String TAG = "TerrainController";
+
+	private static final long MEMORY_CHECK_MS = 5000;
+
+	/** Elevation files that are open at once. They are memory-mapped, so this costs no heap. */
+	private static final int MAX_ELEVATION_TILES = 25;
+
+	private final MapView mapView;
+	private final int nativeNodeHandle;
+	private final Runnable onLowMemory;
+	private final Handler handler = new Handler( Looper.getMainLooper() );
+
+	@Nullable
+	private TerrainLayer layer;
+	@Nullable
+	private Source source;
+	private boolean globe;
+	private String hgtDirPath;
+	private boolean resumed = true;
+
+	/**
+	 * @param onLowMemory called while the map is visible, once until 3D is switched on again
+	 */
+	TerrainController( @NonNull MapView mapView, int nativeNodeHandle, @NonNull Runnable onLowMemory ) {
+		this.mapView = mapView;
+		this.nativeNodeHandle = nativeNodeHandle;
+		this.onLowMemory = onLowMemory;
+	}
+
+	/**
+	 * @param hgtDirPath null or empty for even ground
+	 */
+	void update( boolean enabled, boolean globe, float exaggeration, @Nullable String hgtDirPath ) {
+		if ( layer != null && ( !enabled || globe != this.globe || !Objects.equals( hgtDirPath, this.hgtDirPath ) ) ) {
+			remove();
+		}
+		if ( !enabled ) {
+			return;
+		}
+		if ( layer == null ) {
+			this.globe = globe;
+			this.hgtDirPath = hgtDirPath;
+			source = hgtDirPath == null || hgtDirPath.isEmpty() ? null : new Source( mapView.getContext(), hgtDirPath );
+			layer = new TerrainLayer( mapView.map(), source, globe );
+			layer.setExaggeration( exaggeration );
+			// Its place doesn't matter. Behind the gesture layer, as that has to stay the first.
+			mapView.map().layers().add( Math.min( 1, mapView.map().layers().size() ), layer );
+			mapView.map().updateMap( true );
+			scheduleMemoryCheck();
+		} else {
+			layer.setExaggeration( exaggeration );
+		}
+	}
+
+	private void remove() {
+		handler.removeCallbacksAndMessages( null );
+		TerrainLayer old = layer;
+		Source oldSource = source;
+		layer = null;
+		source = null;
+		if ( old == null ) {
+			return;
+		}
+		if ( oldSource != null ) {
+			oldSource.close();
+		}
+		mapView.map().layers().remove( old );
+		MapMutationQueue.get( nativeNodeHandle, mapView ).releaseUnmanagedLayer( old );
+		mapView.map().updateMap( true );
+	}
+
+	/** The textures are drawn again with the first frame after {@link #onResume}. */
+	void onPause() {
+		resumed = false;
+		handler.removeCallbacksAndMessages( null );
+		if ( layer != null ) {
+			TerrainRenderer renderer = (TerrainRenderer) layer.tileRenderer();
+			mapView.queueEvent( renderer::releaseTextures );
+		}
+	}
+
+	void onResume() {
+		resumed = true;
+		if ( layer != null ) {
+			mapView.map().updateMap( true );
+			scheduleMemoryCheck();
+		}
+	}
+
+	/** When the map is destroyed, it detaches its layers itself. */
+	void destroy() {
+		handler.removeCallbacksAndMessages( null );
+		if ( source != null ) {
+			source.close();
+		}
+		layer = null;
+		source = null;
+	}
+
+	/**
+	 * Since Android 14, visible apps are not told any more that memory runs low
+	 * ({@code TRIM_MEMORY_RUNNING_*}), so this has to look itself.
+	 */
+	private void scheduleMemoryCheck() {
+		handler.removeCallbacksAndMessages( null );
+		handler.postDelayed( () -> {
+			if ( layer == null || !resumed ) {
+				return;
+			}
+			ActivityManager manager = (ActivityManager) mapView.getContext().getSystemService( Context.ACTIVITY_SERVICE );
+			ActivityManager.MemoryInfo info = new ActivityManager.MemoryInfo();
+			manager.getMemoryInfo( info );
+			if ( info.lowMemory ) {
+				Log.w( TAG, "Low memory: " + ( info.availMem >> 20 ) + " MB available" );
+				onLowMemory.run();
+			} else {
+				scheduleMemoryCheck();
+			}
+		}, MEMORY_CHECK_MS );
+	}
+
+	/** Opens the folder on a loader thread, as listing its files can take a while. */
+	private static class Source implements ElevationSource {
+
+		private final Context context;
+		private final String hgtDirPath;
+		private ElevationReader reader;
+		private boolean opened;
+		private volatile boolean closed;
+
+		Source( Context context, String hgtDirPath ) {
+			this.context = context.getApplicationContext();
+			this.hgtDirPath = hgtDirPath;
+		}
+
+		@Nullable
+		private synchronized ElevationReader getReader() {
+			if ( !opened && !closed ) {
+				opened = true;
+				DemFolder folder = Utils.buildDemFolder( hgtDirPath, context );
+				if ( folder == null ) {
+					Log.w( TAG, "No elevation files, the ground is even" );
+				} else {
+					reader = new ElevationReader( folder );
+					reader.setCacheCapacity( MAX_ELEVATION_TILES );
+				}
+			}
+			return reader;
+		}
+
+		@Override
+		public double getElevation( double latitude, double longitude ) {
+			ElevationReader r = closed ? null : getReader();
+			return r == null ? Double.NaN : r.getElevationBlocking( longitude, latitude );
+		}
+
+		synchronized void close() {
+			closed = true;
+			if ( reader != null ) {
+				reader.close();
+			}
+		}
+	}
+}

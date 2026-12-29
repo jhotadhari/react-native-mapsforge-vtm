@@ -419,7 +419,7 @@ public class LayerStackController {
 	 * <p>Must NOT be called for a remove + re-add (see
 	 * {@link #reorderMinimalMoves}): the layer can't be reused. UI-thread only.
 	 */
-	private void releaseLayer( @NonNull Layer layer ) {
+	void releaseLayer( @NonNull Layer layer ) {
 		if ( layer instanceof LabelLayer ) {
 			// Unlocks the parent layer's tiles that the labels still use.
 			guarded( layer::onDetach );

@@ -127,6 +127,14 @@ interface MapViewProps extends ViewProps {
 	emitsMapUpdateEvents: boolean;
 	/** Enables the device-compass sensor and onDeviceAzimuth events. */
 	compassEnabled?: boolean;
+	/** 3D: draws the ground with its heights. */
+	terrainEnabled?: boolean;
+	/** With terrain: the map becomes a globe when zoomed out. */
+	globeEnabled?: boolean;
+	/** With terrain: how many times as high mountains are drawn. */
+	heightMultiplier?: Double;
+	/** With terrain: folder with the elevation files. Without, the ground is even. */
+	terrainHgtDirPath?: string;
 	onMapCreated?: DirectEventHandler<Readonly<{}>> | null;
 	onMapUpdate?: DirectEventHandler<Readonly<MapEventResponse>> | null;
 	onPause?: DirectEventHandler<Readonly<MapEventResponse>> | null;
@@ -135,6 +143,8 @@ interface MapViewProps extends ViewProps {
 	onTap?: DirectEventHandler<Readonly<TapEventResponse>> | null;
 	onLongPress?: DirectEventHandler<Readonly<LongPressEventResponse>> | null;
 	onDeviceAzimuth?: DirectEventHandler<Readonly<DeviceAzimuth>> | null;
+	/** Memory runs low while terrain is shown: time to switch it off. */
+	onTerrainLowMemory?: DirectEventHandler<Readonly<{}>> | null;
 	/**
 	 * Fired when an anchor view is added or removed under the map's wrapper
 	 * View (includes pure reorders that bypass every React commit hook).
@@ -174,6 +184,11 @@ export type MapContainerProps = {
 	onTap?: MapViewProps['onTap'];
 	onLongPress?: MapViewProps['onLongPress'];
 	onDeviceAzimuth?: MapViewProps['onDeviceAzimuth'];
+	terrainEnabled?: MapViewProps['terrainEnabled'];
+	globeEnabled?: MapViewProps['globeEnabled'];
+	heightMultiplier?: MapViewProps['heightMultiplier'];
+	terrainHgtDirPath?: null | MapViewProps['terrainHgtDirPath'];
+	onTerrainLowMemory?: MapViewProps['onTerrainLowMemory'];
 	onAnchorsChanged?: MapViewProps['onAnchorsChanged'];
 };
 

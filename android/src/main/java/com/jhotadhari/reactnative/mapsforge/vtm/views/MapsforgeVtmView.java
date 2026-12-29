@@ -66,6 +66,11 @@ public class MapsforgeVtmView extends LinearLayout {
 	private double maxRoll;
 	private boolean emitsMapUpdateEvents;
 	private boolean compassEnabled;
+	private boolean terrainEnabled;
+	private boolean globeEnabled;
+	private double heightMultiplier = 1;
+	private String terrainHgtDirPath;
+	private boolean terrainChanged;
 
 	public MapsforgeVtmView( ThemedReactContext context ) { super(context); }
 
@@ -529,6 +534,38 @@ public class MapsforgeVtmView extends LinearLayout {
 		if ( null != mapFragment ) {
 			mapFragment.updateCompassEnabled();
 		}
+	}
+
+	public void setTerrainEnabled( boolean value ) {
+		terrainChanged |= value != terrainEnabled;
+		terrainEnabled = value;
+	}
+
+	public void setGlobeEnabled( boolean value ) {
+		terrainChanged |= value != globeEnabled;
+		globeEnabled = value;
+	}
+
+	public void setHeightMultiplier( double value ) {
+		terrainChanged |= value != heightMultiplier;
+		heightMultiplier = value;
+	}
+
+	public void setTerrainHgtDirPath( @Nullable String value ) {
+		terrainChanged |= !java.util.Objects.equals( value, terrainHgtDirPath );
+		terrainHgtDirPath = value;
+	}
+
+	/** After all props of an update were set, so that the terrain is only created once. */
+	public void onPropsUpdated() {
+		if ( terrainChanged && null != mapFragment ) {
+			mapFragment.updateTerrain();
+		}
+	}
+
+	void applyTerrain( @NonNull TerrainController terrain ) {
+		terrainChanged = false;
+		terrain.update( terrainEnabled, globeEnabled, (float) heightMultiplier, terrainHgtDirPath );
 	}
 
 	public boolean getCompassEnabled() {

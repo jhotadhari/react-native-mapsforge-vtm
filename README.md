@@ -63,7 +63,7 @@ The example app includes **runnable examples** across several categories:
 | Category | Examples |
 |---|---|
 | **layers** | basic, mapsforge, mbtiles-bitmap, hillshading, canvas-adapter, layer-shapes, coastlines, path-jts, markers |
-| **mapControls** | pan-zoom, fit-bounds, fly-ease, viewport-orientation, trigger, multi-map, reanimated-overlay |
+| **mapControls** | pan-zoom, fit-bounds, fly-ease, viewport-orientation, terrain, trigger, multi-map, reanimated-overlay |
 | **gestures** | tap-events, layer-order-verification, many-layers, many-shapes, mixed-grouping, shared-layer-grouping, elevation-enrichment |
 | **api** | mercator-math, viewport-bbox, map-handle-registry, gnss-track-recording |
 
