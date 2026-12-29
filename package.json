@@ -122,7 +122,8 @@
     "modulePathIgnorePatterns": [
       "<rootDir>/example/node_modules",
       "<rootDir>/lib/",
-      "<rootDir>/.yalc/"
+      "<rootDir>/.yalc/",
+      "<rootDir>/.claude/worktrees/"
     ]
   },
   "react-native-builder-bob": {
