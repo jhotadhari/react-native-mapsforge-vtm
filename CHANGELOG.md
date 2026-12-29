@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/)
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.11.0] - 2026-12-29
 
 ### Added
 
@@ -94,9 +94,48 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   listener survives the map surface, enabling background track recording
   while the activity is swiped away. It replaces the GNSS props of
   `MapContainer`, see *Removed*.
-
 - **`setSceneMutationTrace(enabled)`** — debug aid: logs every change of the
   layer scene with a short stack. Off by default.
+
+### Changed
+
+- **vtm bumped from 0.29.0 to upstream `master` (`cda63605`, after 0.31.0),
+  mapsforge from 0.29.0 to 0.30.0** — vtm has no published artifacts since
+  0.31.0: the JitPack build is broken and Maven publishing was disabled after
+  the OSSRH end-of-life. The jars are now part of this package, under
+  `android/libs/vtm-master-cda63605/`. They are built from upstream without
+  patches. This version of vtm simplifies the geometry of mapsforge maps, no
+  longer cuts off text labels (mapsforge/vtm PR #1314) and has updated themes.
+- **Breaking for extensions: vtm must be `compileOnly`** — an extension that
+  declares `com.github.mapsforge.vtm:*` as `implementation` or `runtimeOnly`
+  brings vtm into the app a second time, and the build fails with duplicate
+  classes.
+- **`cacheSize` is a real limit now** for the disk cache of `LayerHillshading`
+  (default 64 MB) and `LayerMBTilesBitmap`. vtm ignored it and the cache grew
+  without bound. The tiles not used for the longest time are deleted in the
+  background.
+- **ElevationReader memory** — HGT tiles are now memory-mapped read-only
+  (pre-faulted on the preload thread) instead of being read into
+  `short[1201][1201]` via a doubling buffer ladder (~12–14 MB transient per
+  load, ~58 MB retained for 10 tiles × 2 readers). `content://` DEM files are
+  mapped through their file descriptor when possible, otherwise read once into
+  a flat `short[]` (12 MB Java-heap budget). The preload executor is now a
+  single shared thread, and a preload that hits `OutOfMemoryError` is treated
+  as a cache miss. Interpolation results are unchanged.
+- **`enrichCoordinatesWithElevation`** processes tiles in batches (new
+  `batchSize` option, default 4) and raises the native cache capacity only to
+  `min(maxCacheCapacity, batchSize + 10)` instead of the whole window
+  (default 50). Aborting during the fence no longer stamps fallbacks on the
+  current batch.
+
+### Removed
+
+- **`gnssFilter` and `onGnssPosition` props of `MapContainer`** (breaking) —
+  call `GnssModule.setFilter(filter)` instead, and listen to the device event
+  `onGnssPosition` with `DeviceEventEmitter`. The payload is the event itself,
+  not `event.nativeEvent`. The listener keeps running when the map unmounts:
+  stop it with `GnssModule.setFilter(null)`. Altitudes from DEM files need
+  `GnssModule.setHgtDirPath(path)`. See `docs/api/gnss.md`.
 
 ### Fixed
 
@@ -160,46 +199,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   `mergeExtDex*`. Release builds of apps with shadowing extensions no longer
   fail with "Type X is defined multiple times" from stale external-libs dex
   output.
-
-### Changed
-
-- **vtm bumped from 0.29.0 to upstream `master` (`cda63605`, after 0.31.0),
-  mapsforge from 0.29.0 to 0.30.0** — vtm has no published artifacts since
-  0.31.0: the JitPack build is broken and Maven publishing was disabled after
-  the OSSRH end-of-life. The jars are now part of this package, under
-  `android/libs/vtm-master-cda63605/`. They are built from upstream without
-  patches. This version of vtm simplifies the geometry of mapsforge maps, no
-  longer cuts off text labels (mapsforge/vtm PR #1314) and has updated themes.
-- **Breaking for extensions: vtm must be `compileOnly`** — an extension that
-  declares `com.github.mapsforge.vtm:*` as `implementation` or `runtimeOnly`
-  brings vtm into the app a second time, and the build fails with duplicate
-  classes.
-- **`cacheSize` is a real limit now** for the disk cache of `LayerHillshading`
-  (default 64 MB) and `LayerMBTilesBitmap`. vtm ignored it and the cache grew
-  without bound. The tiles not used for the longest time are deleted in the
-  background.
-- **ElevationReader memory** — HGT tiles are now memory-mapped read-only
-  (pre-faulted on the preload thread) instead of being read into
-  `short[1201][1201]` via a doubling buffer ladder (~12–14 MB transient per
-  load, ~58 MB retained for 10 tiles × 2 readers). `content://` DEM files are
-  mapped through their file descriptor when possible, otherwise read once into
-  a flat `short[]` (12 MB Java-heap budget). The preload executor is now a
-  single shared thread, and a preload that hits `OutOfMemoryError` is treated
-  as a cache miss. Interpolation results are unchanged.
-- **`enrichCoordinatesWithElevation`** processes tiles in batches (new
-  `batchSize` option, default 4) and raises the native cache capacity only to
-  `min(maxCacheCapacity, batchSize + 10)` instead of the whole window
-  (default 50). Aborting during the fence no longer stamps fallbacks on the
-  current batch.
-
-### Removed
-
-- **`gnssFilter` and `onGnssPosition` props of `MapContainer`** (breaking) —
-  call `GnssModule.setFilter(filter)` instead, and listen to the device event
-  `onGnssPosition` with `DeviceEventEmitter`. The payload is the event itself,
-  not `event.nativeEvent`. The listener keeps running when the map unmounts:
-  stop it with `GnssModule.setFilter(null)`. Altitudes from DEM files need
-  `GnssModule.setHgtDirPath(path)`. See `docs/api/gnss.md`.
 
 ## [0.10.0] - 2026-10-22
 
@@ -667,7 +666,7 @@ Just updated README.md
 
 First bumpy version
 
-[Unreleased]: https://github.com/jhotadhari/react-native-mapsforge-vtm/compare/v0.10.0...HEAD
+[0.11.0]: https://github.com/jhotadhari/react-native-mapsforge-vtm/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/jhotadhari/react-native-mapsforge-vtm/compare/v0.9.1...v0.10.0
 [0.9.1]: https://github.com/jhotadhari/react-native-mapsforge-vtm/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/jhotadhari/react-native-mapsforge-vtm/compare/v0.8.3...v0.9.0
