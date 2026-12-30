@@ -42,6 +42,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   it went on.
 - **Battery: labels of several vector maps** — with two or more `LayerMapsforge`
   with labels the map was drawn again and again while nothing moved.
+- **Battery: a core that stayed busy** — when the map was not drawn, for example
+  in the background, an update of a layer could run in circles until the next
+  frame.
 - **Memory: layers outside of their enabled zoom levels** no longer load tiles.
 - **Taps on a turned or tilted map** — paths and shapes were searched with a
   distance that shrank to almost nothing when the map was turned by 90°.
