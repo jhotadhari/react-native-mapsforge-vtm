@@ -27,6 +27,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **Holes in `LayerMBTilesBitmap`** — above the last zoom level of the file the
+  layer could stay empty, in parts or completely, until the map was zoomed out
+  and in.
 - **`LayerScreenLine` after the GL context was lost** — its shader is created
   again.
 - **Taps on a turned or tilted map** — paths and shapes were searched with a

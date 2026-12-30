@@ -30,6 +30,11 @@ const App = () => (
 );
 ```
 
+## Zoom levels
+
+Above the last zoom level of the file its tiles are enlarged. The file has to
+name that level in its metadata (`maxzoom`), as most do.
+
 ## Where to get MBTiles
 
 - [openandromaps.org](https://www.openandromaps.org/en/downloads/general-maps) —
