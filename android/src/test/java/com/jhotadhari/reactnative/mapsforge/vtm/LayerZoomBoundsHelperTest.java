@@ -190,7 +190,7 @@ public class LayerZoomBoundsHelperTest {
 
         // Utils.getMapView will return null because there is no Activity.
         // The method should handle this gracefully.
-        helper.removeUpdateListener(99999);
+        helper.removeUpdateListener(99999, "some-uuid");
         // No exception means success.
     }
 }

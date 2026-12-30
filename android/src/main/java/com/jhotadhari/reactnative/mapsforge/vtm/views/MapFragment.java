@@ -468,13 +468,18 @@ public class MapFragment extends Fragment {
 			}
 		);
 
-		if ( null != compassManager ) {
+		// Not in the background, see onPause.
+		if ( null != compassManager && isResumed() ) {
 			compassManager.start();
 		}
 	}
 
 	@Override
 	public void onPause() {
+		// While something is recorded, Android goes on sending sensor values to the background.
+		if ( null != compassManager ) {
+			compassManager.stop();
+		}
 		if ( null != terrainController ) {
 			terrainController.onPause();
 		}
@@ -499,6 +504,9 @@ public class MapFragment extends Fragment {
 	@Override
 	public void onResume() {
 		super.onResume();
+		if ( null != compassManager ) {
+			compassManager.start();
+		}
 		if ( null != mapView && null != getMapsforgeVtmView() ) {
 			mapView.onResume();
 			if ( null != terrainController ) {
