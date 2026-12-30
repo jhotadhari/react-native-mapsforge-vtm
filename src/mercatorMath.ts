@@ -237,13 +237,42 @@ export type ViewportBbox = [
 	number,
 ];
 
+/** Camera of vtm, as multiples of the viewport width. */
+const VIEW_DISTANCE = 3;
+const VIEW_FAR = 8;
+
+/**
+ * Where a point on the screen is on the tilted map, with perspective: both as
+ * offsets from the center, y down, in the unit of the viewport. Above the
+ * horizon it is the farthest that vtm draws.
+ */
+function untilt(
+	sx: number,
+	sy: number,
+	tilt: number,
+	viewportWidth: number
+): { x: number; y: number } {
+	const sin = Math.sin(tilt * DEG_TO_RAD);
+	const cos = Math.cos(tilt * DEG_TO_RAD);
+	const distance = VIEW_DISTANCE * viewportWidth;
+	const divisor = distance * cos + sy * sin;
+	const farthest =
+		sin > 0
+			? (-(VIEW_FAR - VIEW_DISTANCE) * viewportWidth) / sin
+			: -Infinity;
+	const y =
+		divisor > 0 ? Math.max((sy * distance) / divisor, farthest) : farthest;
+	return { x: (sx * (distance - y * sin)) / distance, y };
+}
+
 /**
  * Computes the axis-aligned geographic bounding box of the visible viewport.
  *
  * Projects the four screen corners to lat/lng and takes the min/max extent.
  * With bearing/tilt, the true visible area is a rotated trapezoid, so the
  * AABB is larger than the true visible footprint — safe for spatial culling
- * (may include a few extra off-screen items, but never misses one).
+ * (may include a few extra off-screen items, but never misses one of a flat
+ * map). Heights of 3D terrain and the globe are left out.
  *
  * Returns `null` when the projection cannot be computed.
  */
@@ -265,14 +294,20 @@ export function computeViewportBbox(
 
 	const points: { lat: number; lng: number }[] = [];
 	for (const c of corners) {
+		const { x, y } = untilt(
+			c.x - viewportWidth / 2,
+			c.y - viewportHeight / 2,
+			tilt,
+			viewportWidth
+		);
 		const pt = fromScreenPosition(
 			center,
 			zoom,
 			viewportWidth,
 			viewportHeight,
 			bearing,
-			tilt,
-			c,
+			0,
+			{ x: viewportWidth / 2 + x, y: viewportHeight / 2 + y },
 			options
 		);
 		if (!pt) return null;

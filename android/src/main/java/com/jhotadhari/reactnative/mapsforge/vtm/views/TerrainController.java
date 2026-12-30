@@ -50,6 +50,7 @@ class TerrainController {
 	private boolean globe;
 	private String hgtDirPath;
 	private boolean resumed = true;
+	private boolean destroyed;
 
 	/** The picture that the layer has. */
 	@Nullable
@@ -58,7 +59,8 @@ class TerrainController {
 	private final Map.UpdateListener mapListener = ( event, position ) -> updateCursorOwner();
 
 	/**
-	 * @param onLowMemory called while the map is visible, once until 3D is switched on again
+	 * @param onLowMemory called while the map is visible, once until it is resumed or 3D is switched on
+	 *                    again
 	 */
 	TerrainController( @NonNull MapView mapView, int nativeNodeHandle, @NonNull Runnable onLowMemory ) {
 		this.mapView = mapView;
@@ -128,6 +130,17 @@ class TerrainController {
 		updateCursorOwner();
 		mapView.map().layers().remove( old );
 		MapMutationQueue.get( nativeNodeHandle, mapView ).releaseUnmanagedLayer( old );
+		// After the frame that is being drawn, which would set the ground again. Labels are only placed
+		// anew when the map moves, and those behind mountains have to come back.
+		mapView.queueEvent( () -> {
+			mapView.map().viewport().setGround( null );
+			mapView.post( () -> {
+				if ( !destroyed ) {
+					mapView.map().events.fire( Map.POSITION_EVENT, mapView.map().getMapPosition() );
+					mapView.map().updateMap( true );
+				}
+			} );
+		} );
 		mapView.map().updateMap( true );
 	}
 
@@ -151,6 +164,7 @@ class TerrainController {
 
 	/** When the map is destroyed, it detaches its layers itself. */
 	void destroy() {
+		destroyed = true;
 		handler.removeCallbacksAndMessages( null );
 		if ( source != null ) {
 			source.close();
@@ -189,7 +203,7 @@ class TerrainController {
 
 		private final Context context;
 		private final String hgtDirPath;
-		private ElevationReader reader;
+		private volatile ElevationReader reader;
 		private boolean opened;
 		private volatile boolean closed;
 
@@ -202,12 +216,20 @@ class TerrainController {
 		private synchronized ElevationReader getReader() {
 			if ( !opened && !closed ) {
 				opened = true;
-				DemFolder folder = Utils.buildDemFolder( hgtDirPath, context );
-				if ( folder == null ) {
-					Log.w( TAG, "No elevation files, the ground is even" );
-				} else {
-					reader = new ElevationReader( folder );
-					reader.setCacheCapacity( MAX_ELEVATION_TILES );
+				try {
+					DemFolder folder = Utils.buildDemFolder( hgtDirPath, context );
+					if ( folder == null ) {
+						Log.w( TAG, "No elevation files, the ground is even" );
+					} else {
+						ElevationReader r = new ElevationReader( folder );
+						r.setCacheCapacity( MAX_ELEVATION_TILES );
+						reader = r;
+					}
+				} catch ( RuntimeException e ) {
+					Log.w( TAG, "Can't read the elevation files, the ground is even", e );
+				}
+				if ( closed && reader != null ) {
+					reader.close();
 				}
 			}
 			return reader;
@@ -219,10 +241,12 @@ class TerrainController {
 			return r == null ? Double.NaN : r.getElevationBlocking( longitude, latitude );
 		}
 
-		synchronized void close() {
+		/** Doesn't wait for {@link #getReader}, which then closes the reader itself. */
+		void close() {
 			closed = true;
-			if ( reader != null ) {
-				reader.close();
+			ElevationReader r = reader;
+			if ( r != null ) {
+				r.close();
 			}
 		}
 	}

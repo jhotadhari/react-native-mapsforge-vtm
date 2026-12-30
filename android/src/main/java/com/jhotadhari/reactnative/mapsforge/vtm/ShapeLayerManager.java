@@ -19,7 +19,6 @@ import com.jhotadhari.reactnative.mapsforge.vtm.views.MapFragment;
 
 import org.locationtech.jts.geom.Coordinate;
 import org.locationtech.jts.geom.Envelope;
-import org.locationtech.jts.operation.distance.DistanceOp;
 import org.oscim.android.MapView;
 import org.oscim.backend.canvas.Color;
 import org.oscim.backend.canvas.Paint;
@@ -281,18 +280,17 @@ public class ShapeLayerManager extends LayerManager<ShapeLayerManager.ShapeEntry
 
 		double geoDist = entry.drawable.getGeometry().distance(point);
 		if (geoDist <= threshold) {
-			org.locationtech.jts.geom.Coordinate[] nearestPoints =
-				DistanceOp.nearestPoints(entry.drawable.getGeometry(), point);
-			if (!ScreenHit.isNear(mapView.map().viewport(), nearestPoints[0].x, nearestPoints[0].y,
-					x, y, entry.gestureScreenDistance)) {
+			org.locationtech.jts.geom.Coordinate nearest = ScreenHit.nearest(
+				mapView.map().viewport(), entry.drawable.getGeometry(), point, x, y, entry.gestureScreenDistance);
+			if (nearest == null) {
 				return null;
 			}
 			WritableMap params = Arguments.createMap();
 			params.putString("uuid", entry.shapeUuid);
 			params.putDouble("distance", geoDist);
 			params.putArray("nearestPoint", Utils.positionToWritableArray(
-				nearestPoints[0].x,
-				nearestPoints[0].y,
+				nearest.x,
+				nearest.y,
 				null
 			));
 			return params;

@@ -100,7 +100,8 @@ Projects the four screen corners to lat/lng and takes the min/max extent.
 
 With bearing/tilt, the true visible area is a rotated trapezoid, so the
 returned AABB is larger than the true visible footprint — safe for spatial
-culling (may include a few extra off-screen items, but never misses one).
+culling (may include a few extra off-screen items, but never misses one of a
+flat map).
 
 ```tsx
 const bbox = computeViewportBbox(

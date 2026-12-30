@@ -458,7 +458,8 @@ ext.shadowedClassOrigins = [
 
 When the bundled vtm has another version of such a class, the build fails and
 names it, with the new value. Compare the class with your copy before you change
-the value. Without `shadowedClassOrigins` there is only a warning.
+the value. A shadowed class that is missing in `shadowedClassOrigins` stops the build
+too: with an outdated copy, all labels and markers can disappear.
 
 **In the app's `android/app/build.gradle`**, apply the stripping script once:
 
@@ -680,7 +681,7 @@ const screenPoint = toScreenPosition({ lat: 51.5, lng: -0.12 }, pos);
 ```
 
 **Limitation (v1):** Bearing and tilt are not accounted for. Correct only when
-north-up and untilted.
+north-up and untilted. Heights of 3D terrain and the globe aren't either.
 
 ## Complete examples
 

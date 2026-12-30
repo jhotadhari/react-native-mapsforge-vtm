@@ -12,7 +12,6 @@ import org.locationtech.jts.geom.Coordinate;
 import org.locationtech.jts.geom.GeometryFactory;
 import org.locationtech.jts.geom.LineString;
 import org.locationtech.jts.geom.Point;
-import org.locationtech.jts.operation.distance.DistanceOp;
 import org.oscim.core.GeoPoint;
 import org.oscim.event.Gesture;
 import org.oscim.event.MotionEvent;
@@ -124,8 +123,8 @@ public class PathLayerJtsWrapper extends org.oscim.layers.vector.PathLayer {
 		if (distance > coordDistance) {
 			return false;
 		}
-		Coordinate[] nearestPoints = DistanceOp.nearestPoints(lineString, point);
-		if (!ScreenHit.isNear(mMap.viewport(), nearestPoints[0].x, nearestPoints[0].y, x, y, gestureScreenDistance)) {
+		Coordinate nearest = ScreenHit.nearest(mMap.viewport(), lineString, point, x, y, gestureScreenDistance);
+		if (nearest == null) {
 			return false;
 		}
 
@@ -143,13 +142,11 @@ public class PathLayerJtsWrapper extends org.oscim.layers.vector.PathLayer {
 		));
 		payload.putDouble("distance", distance);
 
-		if (nearestPoints.length >= 1) {
-			payload.putArray("nearestPoint", Utils.positionToWritableArray(
-				nearestPoints[0].x,
-				nearestPoints[0].y,
-				null
-			));
-		}
+		payload.putArray("nearestPoint", Utils.positionToWritableArray(
+			nearest.x,
+			nearest.y,
+			null
+		));
 
 		gestureCallback.onGesture(type, payload);
 		return true;

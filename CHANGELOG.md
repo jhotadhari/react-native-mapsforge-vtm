@@ -19,24 +19,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   [TerrainCursor](docs/components/terrain-cursor.md).
 - **`shadowedClassOrigins` for extensions** — `strip-vtm-classes.gradle` stops
   the build when an extension replaces a vtm class with a copy of another
-  version.
+  version, or doesn't say which version it copied.
 
 ### Changed
 
-- **The bundled vtm is a fork** — upstream master at `8f26d718` with the branch
+- **Breaking for extensions: the bundled vtm is a fork** — upstream master at `8f26d718` with the branch
   `feature/terrain` of [jhotadhari/vtm](https://github.com/jhotadhari/vtm).
   Extensions that shadow `RenderBuckets` have to update their copy: symbols have
-  8 instead of 6 values per vertex.
+  8 instead of 6 values per vertex. Compile against the bundled jars instead of
+  published artifacts, see [extending](docs/advanced/extending.md).
 
 ### Fixed
 
 - **Holes in `LayerMBTilesBitmap`** — above the last zoom level of the file the
   layer could stay empty, in parts or completely, until the map was zoomed out
-  and in.
+  and in. The file has to name that level in its metadata (`maxzoom`).
 - **`LayerScreenLine` after the GL context was lost** — its shader is created
   again.
 - **Taps on a turned or tilted map** — paths and shapes were searched with a
   distance that shrank to almost nothing when the map was turned by 90°.
+- **`computeViewportBbox` / `useViewportBbox` on a tilted map** — the box was
+  too small in the distance, because perspective was left out.
 
 ## [0.11.0] - 2026-12-29
 

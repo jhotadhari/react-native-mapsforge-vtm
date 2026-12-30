@@ -43,7 +43,7 @@
  *       'org/oscim/renderer/bucket/RenderBuckets': '<sha256>',
  *   ]
  *
- * The build fails when the bundled vtm has another version of such a class,
+ * The build fails when one is missing or the bundled vtm has another version,
  * because the app would silently run with the outdated copy.
  */
 
@@ -119,7 +119,7 @@ appProject.gradle.projectsEvaluated {
                 if (!buildFile.exists()) return
                 try {
                     def content = buildFile.text
-                    // Match: ext.shadowedClasses = [ '...', '...' ]
+                    // Match: ext.shadowedClassOrigins = [ '...': '...', '...': '...' ]
                     def originMatcher = content =~
                         /ext\.shadowedClassOrigins\s*=\s*\[([^\]]*)\]/
                     if (originMatcher.find()) {
@@ -128,6 +128,7 @@ appProject.gradle.projectsEvaluated {
                             origins[pkgDir.name][normalize(it[1])] = it[2]
                         }
                     }
+                    // Match: ext.shadowedClasses = [ '...', '...' ]
                     def matcher = content =~
                         /ext\.shadowedClasses\s*=\s*\[([^\]]*)\]/
                     if (matcher.find()) {
@@ -360,20 +361,16 @@ appProject.gradle.projectsEvaluated {
         allShadowed.each { className, info ->
             def expected = origins[info._project]?.get(normalize(className))
             def actual = fingerprint(original, className)
-            if (expected == null) {
-                logger.warn("[strip-vtm] WARNING: '{}' replaces '{}' without declaring the " +
-                    "original in ext.shadowedClassOrigins, now '{}' — not checked",
-                    info._project, className, actual)
-            } else if (expected != actual) {
+            if (expected != actual) {
                 outdated.add("  ${className}\n" +
                     "    replaced by:   ${info._project}\n" +
-                    "    copied from:   ${expected}\n" +
+                    "    copied from:   ${expected ?: 'not declared in ext.shadowedClassOrigins'}\n" +
                     "    bundled vtm:   ${actual ?: 'has no such class'}")
             }
         }
         if (!outdated.isEmpty()) {
             throw new GradleException('[strip-vtm] OUTDATED copies of vtm classes. ' +
-                "They were made from another version than the one in ${vendoredVtmJar.parentFile.name}:\n" +
+                "They were made from another or an unknown version than the one in ${vendoredVtmJar.parentFile.name}:\n" +
                 outdated.join('\n') + '\n' +
                 'Update the extension to a version for this wrapper. If you maintain it: bring the ' +
                 'changes of vtm into the copy, then set the new value in ext.shadowedClassOrigins.')
