@@ -12,6 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - **3D terrain and globe** — `terrainEnabled`, `globeEnabled`,
   `heightMultiplier`, `terrainHgtDirPath` and `onTerrainLowMemory` on
   `MapContainer`. See [MapContainer](docs/components/map-container.md).
+- **`LayerScreenLine` on the ground** — with 3D terrain the line runs over
+  mountains and around the globe, and is faint where it is hidden.
 - **`shadowedClassOrigins` for extensions** — `strip-vtm-classes.gradle` stops
   the build when an extension replaces a vtm class with a copy of another
   version.
@@ -25,6 +27,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **`LayerScreenLine` after the GL context was lost** — its shader is created
+  again.
 - **Taps on a turned or tilted map** — paths and shapes were searched with a
   distance that shrank to almost nothing when the map was turned by 90°.
 

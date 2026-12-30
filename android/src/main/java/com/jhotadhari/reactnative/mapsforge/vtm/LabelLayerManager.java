@@ -22,9 +22,13 @@ import org.oscim.backend.canvas.Canvas;
 import org.oscim.backend.canvas.Color;
 import org.oscim.backend.canvas.Paint;
 import org.oscim.core.GeoPoint;
+import org.oscim.core.MapPosition;
 import org.oscim.core.MercatorProjection;
 import org.oscim.core.Point;
+import org.oscim.core.Tile;
 import org.oscim.layers.Layer;
+import org.oscim.map.Globe;
+import org.oscim.map.Viewport;
 
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -59,6 +63,9 @@ public class LabelLayerManager extends LayerManager<LabelLayerManager.LabelEntry
 
 	/** Follow points closer than this (dp) hide the label. */
 	private static final float MIN_LABEL_DISTANCE_DP = 5f;
+
+	/** See {@link #toStartOfLine}. */
+	private static final float LINE_START_DP = 40f;
 
 	// ── Factory ─────────────────────────────────────────────────────────
 
@@ -508,7 +515,13 @@ public class LabelLayerManager extends LayerManager<LabelLayerManager.LabelEntry
 			// tracking the follow point).
 			double mapX = MercatorProjection.longitudeToX(entry.followPoint.getLongitude());
 			double mapY = MercatorProjection.latitudeToY(entry.followPoint.getLatitude());
-			mapView.map().viewport().toScreenPoint(mapX, mapY, false, p);
+			Viewport viewport = mapView.map().viewport();
+			if (viewport.getGround() != null) {
+				toStartOfLine(viewport, mapX, mapY, density, p);
+				mapX = p.x;
+				mapY = p.y;
+			}
+			viewport.toScreenPoint(mapX, mapY, false, p);
 			float dx = (float) (p.x - ax);
 			float dy = (float) (p.y - ay);
 			float len = (float) Math.sqrt(dx * dx + dy * dy);
@@ -525,6 +538,27 @@ public class LabelLayerManager extends LayerManager<LabelLayerManager.LabelEntry
 			entry.offsetX = (ax - ux * offsetPx) - entry.usedWidth / 2f;
 			entry.offsetY = (ay - uy * offsetPx) - entry.usedHeight / 2f;
 		}
+	}
+
+	/**
+	 * With 3D terrain the line to the follow point is not straight on the screen,
+	 * and the point may be behind the viewer. What counts for the label is how the
+	 * line leaves the center of the map.
+	 *
+	 * @param out set to a position on the map, on the way to the follow point
+	 */
+	private static void toStartOfLine(
+		@NonNull Viewport viewport, double mapX, double mapY, float density, @NonNull Point out
+	) {
+		MapPosition pos = new MapPosition();
+		viewport.getMapPosition(pos);
+		double size = pos.scale * Tile.SIZE;
+		double dx = Globe.wrap(mapX - pos.x);
+		double dy = mapY - pos.y;
+		double length = Math.hypot(dx, dy) * size;
+		double part = length == 0 ? 0 : Math.min(1, LINE_START_DP * density / length);
+		out.x = pos.x + part * dx;
+		out.y = pos.y + part * dy;
 	}
 
 	@NonNull

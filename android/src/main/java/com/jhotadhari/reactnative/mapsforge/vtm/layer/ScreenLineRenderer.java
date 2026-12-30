@@ -6,6 +6,7 @@ import org.oscim.backend.CanvasAdapter;
 import org.oscim.backend.GL;
 import org.oscim.core.MercatorProjection;
 import org.oscim.core.Point;
+import org.oscim.map.Ground;
 import org.oscim.renderer.GLMatrix;
 import org.oscim.renderer.GLShader;
 import org.oscim.renderer.GLState;
@@ -13,6 +14,8 @@ import org.oscim.renderer.GLUtils;
 import org.oscim.renderer.GLViewport;
 import org.oscim.renderer.LayerRenderer;
 import org.oscim.renderer.MapRenderer;
+
+import java.nio.FloatBuffer;
 
 import static org.oscim.backend.GLAdapter.gl;
 
@@ -37,8 +40,18 @@ import static org.oscim.backend.GLAdapter.gl;
  * rotation/bearing-correct), each segment is clipped to the viewport
  * rect (Liang-Barsky) so far-away geo endpoints stay float-safe, and the
  * quads are drawn as triangle strips.</p>
+ *
+ * <p>With 3D terrain the line runs along the ground, see {@link GroundLine}.
+ * What is behind a mountain or the horizon of the globe is faint. It is not
+ * laid into the textures of the terrain, because it changes in every frame.</p>
  */
 public class ScreenLineRenderer extends LayerRenderer {
+
+	/** Of what is behind a mountain. */
+	private static final float HIDDEN_ALPHA = 0.3f;
+
+	/** Distance of the points along the ground. */
+	private static final float GROUND_STEP_DP = 5f;
 
 	private final Point mTmpPoint = new Point();
 
@@ -61,12 +74,19 @@ public class ScreenLineRenderer extends LayerRenderer {
 	private int mSegmentCount;
 	private boolean mVisible;
 
+	// The same with 3D terrain.
+	private final GroundLine mGroundLine = new GroundLine();
+	private float[] mStrip = new float[0];
+	private boolean mOnGround;
+	private Ground mGround;
+	private volatile boolean mDirty = true;
+
 	// GL state.
-	private boolean mInitialized;
 	private int mShaderProgram;
 	private int hVertexPosition;
 	private int hMatrixPosition;
 	private int uColor;
+	private int mStripVbo;
 
 	private final GLMatrix mLineMatrix = new GLMatrix();
 	private final GLMatrix mRotationMatrix = new GLMatrix();
@@ -87,20 +107,17 @@ public class ScreenLineRenderer extends LayerRenderer {
 		this.mLats = lats;
 		this.mAnchors = anchors;
 		this.mPointCount = pointCount;
+		this.mDirty = true;
 	}
 
 	public void setPaint(int color, float widthDp) {
 		this.mColor = color;
 		this.mWidthDp = widthDp;
+		this.mDirty = true;
 	}
 
 	@Override
 	public void update(GLViewport v) {
-		if (!mInitialized) {
-			init();
-			mInitialized = true;
-		}
-
 		int pointCount = mPointCount;
 		if (pointCount < 2) {
 			mVisible = false;
@@ -111,6 +128,19 @@ public class ScreenLineRenderer extends LayerRenderer {
 		double[] lngs = mLngs;
 		double[] lats = mLats;
 		ScreenAnchorPoint[] anchors = mAnchors;
+
+		Ground ground = v.getGround();
+		if (ground != null) {
+			if (!mOnGround || mDirty || v.changed() || ground != mGround) {
+				mDirty = false;
+				updateOnGround(v, lngs, lats, anchors, pointCount);
+			}
+			mOnGround = true;
+			mGround = ground;
+			return;
+		}
+		mOnGround = false;
+		mGround = null;
 
 		// Resolve all points to screen coordinates (px, origin at the
 		// viewport center — the sync viewport applies bearing/tilt).
@@ -169,6 +199,55 @@ public class ScreenLineRenderer extends LayerRenderer {
 
 		mSegmentCount = visibleSegments;
 		mVisible = visibleSegments > 0;
+		setReady(mVisible);
+	}
+
+	private void updateOnGround(
+		GLViewport v,
+		double[] lngs,
+		double[] lats,
+		ScreenAnchorPoint[] anchors,
+		int pointCount
+	) {
+		float density = CanvasAdapter.getScale();
+		float vpW = v.getWidth();
+		float vpH = v.getHeight();
+		mGroundLine.clear();
+		double[] last = null;
+		float[] lastScreen = null;
+		for (int i = 0; i < pointCount; i++) {
+			ScreenAnchorPoint anchor = i < anchors.length ? anchors[i] : null;
+			double[] position;
+			float[] screen = null;
+			if (anchor != null) {
+				float px = "dp".equals(anchor.unit) ? anchor.x * density : anchor.x * vpW;
+				float py = "dp".equals(anchor.unit) ? anchor.y * density : anchor.y * vpH;
+				screen = new float[]{ px - vpW / 2f, py - vpH / 2f };
+				if (screen[0] == 0 && screen[1] == 0) {
+					position = new double[]{ v.pos.x, v.pos.y };
+				} else {
+					v.fromScreenPoint(px, py, mTmpPoint);
+					position = new double[]{ mTmpPoint.x, mTmpPoint.y };
+				}
+			} else {
+				position = new double[]{
+					MercatorProjection.longitudeToX(lngs[i]),
+					MercatorProjection.latitudeToY(lats[i])
+				};
+			}
+			if (last != null) {
+				mGroundLine.add(v, last, position, lastScreen, screen, GROUND_STEP_DP * density);
+			}
+			last = position;
+			lastScreen = screen;
+		}
+
+		int count = mGroundLine.count;
+		if (mStrip.length < count * 4) {
+			mStrip = new float[count * 4];
+		}
+		mGroundLine.getStrip(mWidthDp * density / 2f, mStrip);
+		mVisible = count > 1;
 		setReady(mVisible);
 	}
 
@@ -250,6 +329,11 @@ public class ScreenLineRenderer extends LayerRenderer {
 			return;
 		}
 
+		if (mOnGround) {
+			renderOnGround(v);
+			return;
+		}
+
 		GLState.useProgram(mShaderProgram);
 		GLState.test(false, false);
 		GLState.blend(false);
@@ -285,13 +369,49 @@ public class ScreenLineRenderer extends LayerRenderer {
 		}
 	}
 
-	private void init() {
+	private void renderOnGround(GLViewport v) {
+		GLState.useProgram(mShaderProgram);
+		GLState.test(false, false);
+		GLState.blend(true);
+		GLState.enableVertexArrays(hVertexPosition, GLState.DISABLED);
+
+		int count = mGroundLine.count;
+		FloatBuffer buffer = MapRenderer.getFloatBuffer(count * 4);
+		buffer.put(mStrip, 0, count * 4);
+		buffer.flip();
+		GLState.bindVertexBuffer(mStripVbo);
+		gl.bufferData(GL.ARRAY_BUFFER, count * 4 * 4, buffer, GL.STREAM_DRAW);
+		gl.vertexAttribPointer(hVertexPosition, 2, GL.FLOAT, false, 0, 0);
+		v.proj.setAsUniform(hMatrixPosition);
+
+		int first = 0;
+		for (int i = 1; i < count; i++) {
+			boolean ends = i + 1 == count || mGroundLine.starts[i + 1];
+			if (mGroundLine.starts[i]) {
+				first = i;
+				continue;
+			}
+			boolean isHidden = mGroundLine.isHiddenAfter(i - 1);
+			if (ends || mGroundLine.isHiddenAfter(i) != isHidden) {
+				GLUtils.setColor(uColor, mColor, isHidden ? HIDDEN_ALPHA : 1);
+				gl.drawArrays(GL.TRIANGLE_STRIP, first * 2, (i - first + 1) * 2);
+				first = i;
+			}
+		}
+		GLState.bindVertexBuffer(GLState.UNBIND);
+	}
+
+	/** Called again when the GL context was lost. */
+	@Override
+	public boolean setup() {
+		mStripVbo = GLUtils.glGenBuffers(1)[0];
 		mShaderProgram = GLShader.loadShader("base_shader");
 		if (mShaderProgram == 0) {
-			return;
+			return false;
 		}
 		hVertexPosition = gl.getAttribLocation(mShaderProgram, "a_pos");
 		hMatrixPosition = gl.getUniformLocation(mShaderProgram, "u_mvp");
 		uColor = gl.getUniformLocation(mShaderProgram, "u_color");
+		return true;
 	}
 }
