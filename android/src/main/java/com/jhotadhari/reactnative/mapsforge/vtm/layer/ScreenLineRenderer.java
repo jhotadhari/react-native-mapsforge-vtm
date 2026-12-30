@@ -86,6 +86,7 @@ public class ScreenLineRenderer extends LayerRenderer {
 	private int hVertexPosition;
 	private int hMatrixPosition;
 	private int uColor;
+	/** 0 until the line runs along the ground. */
 	private int mStripVbo;
 
 	private final GLMatrix mLineMatrix = new GLMatrix();
@@ -118,6 +119,9 @@ public class ScreenLineRenderer extends LayerRenderer {
 
 	@Override
 	public void update(GLViewport v) {
+		// Before the points are read: what is set from here on counts for the next frame.
+		boolean dirty = mDirty;
+		mDirty = false;
 		int pointCount = mPointCount;
 		if (pointCount < 2) {
 			mVisible = false;
@@ -131,8 +135,7 @@ public class ScreenLineRenderer extends LayerRenderer {
 
 		Ground ground = v.getGround();
 		if (ground != null) {
-			if (!mOnGround || mDirty || v.changed() || ground != mGround) {
-				mDirty = false;
+			if (!mOnGround || dirty || v.changed() || ground != mGround) {
 				updateOnGround(v, lngs, lats, anchors, pointCount);
 			}
 			mOnGround = true;
@@ -375,6 +378,9 @@ public class ScreenLineRenderer extends LayerRenderer {
 		GLState.blend(true);
 		GLState.enableVertexArrays(hVertexPosition, GLState.DISABLED);
 
+		if (mStripVbo == 0) {
+			mStripVbo = GLUtils.glGenBuffers(1)[0];
+		}
 		int count = mGroundLine.count;
 		FloatBuffer buffer = MapRenderer.getFloatBuffer(count * 4);
 		buffer.put(mStrip, 0, count * 4);
@@ -404,7 +410,7 @@ public class ScreenLineRenderer extends LayerRenderer {
 	/** Called again when the GL context was lost. */
 	@Override
 	public boolean setup() {
-		mStripVbo = GLUtils.glGenBuffers(1)[0];
+		mStripVbo = 0;
 		mShaderProgram = GLShader.loadShader("base_shader");
 		if (mShaderProgram == 0) {
 			return false;

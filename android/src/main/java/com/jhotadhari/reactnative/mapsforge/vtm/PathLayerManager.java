@@ -24,7 +24,6 @@ import org.locationtech.jts.geom.Geometry;
 import org.locationtech.jts.geom.GeometryFactory;
 import org.locationtech.jts.geom.LineString;
 import org.locationtech.jts.geom.impl.CoordinateArraySequence;
-import org.locationtech.jts.operation.distance.DistanceOp;
 import org.oscim.android.MapView;
 import org.oscim.backend.CanvasAdapter;
 import org.oscim.backend.canvas.Color;
@@ -473,18 +472,17 @@ public class PathLayerManager extends LayerManager<PathLayerManager.PathEntry> {
 			// Use distance() instead of buffer(d).contains() — see
 			// VectorLayer.containsGetResponse for rationale.
 			if (drawable.getGeometry().distance(point) <= threshold) {
-				org.locationtech.jts.geom.Coordinate[] nearestPoints =
-					DistanceOp.nearestPoints(drawable.getGeometry(), point);
-				if (!ScreenHit.isNear(mapView.map().viewport(), nearestPoints[0].x, nearestPoints[0].y,
-						x, y, entry.gestureScreenDistance)) {
+				org.locationtech.jts.geom.Coordinate nearest = ScreenHit.nearest(
+					mapView.map().viewport(), drawable.getGeometry(), point, x, y, entry.gestureScreenDistance);
+				if (nearest == null) {
 					continue;
 				}
 				WritableMap params = Arguments.createMap();
 				params.putString("uuid", entry.pathUuid);
 				params.putDouble("distance", drawable.getGeometry().distance(point));
 				params.putArray("nearestPoint", Utils.positionToWritableArray(
-					nearestPoints[0].x,
-					nearestPoints[0].y,
+					nearest.x,
+					nearest.y,
 					null
 				));
 				return params;

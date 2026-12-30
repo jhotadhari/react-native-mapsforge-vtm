@@ -8,7 +8,6 @@ import com.facebook.react.bridge.WritableNativeMap;
 import com.jhotadhari.reactnative.mapsforge.vtm.ScreenHit;
 import com.jhotadhari.reactnative.mapsforge.vtm.Utils;
 
-import org.locationtech.jts.operation.distance.DistanceOp;
 import org.oscim.core.GeoPoint;
 import org.oscim.event.Gesture;
 import org.oscim.event.MotionEvent;
@@ -160,8 +159,8 @@ public class VectorLayer extends org.oscim.layers.vector.VectorLayer {
 			// For a simple LineDrawable (2-point segment), this is O(1) with
 			// zero allocation.
 			if ( drawable.getGeometry().distance( point ) <= distance ) {
-				org.locationtech.jts.geom.Coordinate[] nearestPoints = DistanceOp.nearestPoints( drawable.getGeometry(), point);
-				if ( ! ScreenHit.isNear( mMap.viewport(), nearestPoints[0].x, nearestPoints[0].y, x, y, mGestureScreenDistance ) ) {
+				org.locationtech.jts.geom.Coordinate nearest = ScreenHit.nearest( mMap.viewport(), drawable.getGeometry(), point, x, y, mGestureScreenDistance );
+				if ( null == nearest ) {
 					continue;
 				}
 				WritableMap params = new WritableNativeMap();
@@ -172,8 +171,8 @@ public class VectorLayer extends org.oscim.layers.vector.VectorLayer {
 				params.putDouble( "distance", drawable.getGeometry().distance( point ) );
 				// Nearest point
 				params.putArray( "nearestPoint", Utils.positionToWritableArray(
-					nearestPoints[0].x,
-					nearestPoints[0].y,
+					nearest.x,
+					nearest.y,
 					null
 				) );
 				return params;

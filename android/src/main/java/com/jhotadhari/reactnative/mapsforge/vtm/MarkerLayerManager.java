@@ -1023,7 +1023,8 @@ public class MarkerLayerManager extends LayerManager<MarkerLayerManager.MarkerEn
 			}
 			float dx = (float)(x - tmpPoint.x);
 			float dy = (float)(y - tmpPoint.y);
-			if (it.isInside(dx, dy)) {
+			if (it.isInside(dx, dy) && !ScreenHit.isHidden(
+					viewport, item.getPoint().getLongitude(), item.getPoint().getLatitude())) {
 				double d = dx * dx + dy * dy;
 				if (d <= dist) {
 					inside = i;
@@ -1092,10 +1093,7 @@ public class MarkerLayerManager extends LayerManager<MarkerLayerManager.MarkerEn
 
 		// Compute a geo-distance threshold from the marker symbol's screen
 		// radius (30 px for a 30×30 symbol, matching path trigger default).
-		double geoThreshold = Math.abs(
-			viewport.fromScreenPoint(x, y).getLongitude()
-			- viewport.fromScreenPoint(x + 30f, y).getLongitude()
-		);
+		double geoThreshold = ScreenHit.toDegrees(viewport, x, y, 30f);
 
 		// No bbox pre-filter — getBBox() returns mercator coordinates,
 		// but markers are in degree coordinates. The geo-distance check
@@ -1128,7 +1126,8 @@ public class MarkerLayerManager extends LayerManager<MarkerLayerManager.MarkerEn
 				double dLat = eventGeoPoint.getLatitude() - markerGeo.getLatitude();
 				double geoDist = Math.sqrt(dLon * dLon + dLat * dLat);
 
-				if (geoDist <= geoThreshold) {
+				if (geoDist <= geoThreshold && ScreenHit.isNear(
+						viewport, markerGeo.getLongitude(), markerGeo.getLatitude(), x, y, 30f)) {
 					if ("all".equals(strategy) || "first".equals(strategy)) {
 						MarkerItem mi = (MarkerItem) item;
 						WritableMap payload = Arguments.createMap();

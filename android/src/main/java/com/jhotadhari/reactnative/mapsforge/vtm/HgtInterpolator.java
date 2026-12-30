@@ -86,13 +86,13 @@ public final class HgtInterpolator {
 			short w = data.get(rowNorth, colWest);
 			short e = data.get(rowNorth, colEast);
 			if (w == SRTM_VOID || e == SRTM_VOID) return Double.NaN;
-			return (w * (1.0 - dx) + e * dx);
+			return w * (1.0 - dx) + e * dx;
 		}
 		if (colWest == colEast) {
 			short n = data.get(rowNorth, colWest);
 			short s = data.get(rowSouth, colWest);
 			if (n == SRTM_VOID || s == SRTM_VOID) return Double.NaN;
-			return (n * (1.0 - dy) + s * dy);
+			return n * (1.0 - dy) + s * dy;
 		}
 
 		// Four corner values.
@@ -112,6 +112,6 @@ public final class HgtInterpolator {
 		              + fSW * (1.0 - dx) * dy
 		              + fSE * dx * dy;
 
-		return (result);
+		return result;
 	}
 }
