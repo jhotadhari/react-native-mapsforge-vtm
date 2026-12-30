@@ -31,7 +31,7 @@ newArchEnabled=true
 ### 2. Add Maven Central repository
 
 The vtm artifacts ship **vendored** inside the library
-(`android/libs/vtm-terrain-0355fe3a/`, built from upstream's `master` branch —
+(`android/libs/vtm-terrain-15a0f9ae/`, built from upstream's `master` branch —
 vtm has no published artifacts since 0.31.0: the JitPack build is broken and
 Maven publishing was disabled after the OSSRH end-of-life). The `mapsforge-core/map/map-android` artifacts (0.30.0)
 resolve from JitPack, which the React Native Gradle Plugin adds
