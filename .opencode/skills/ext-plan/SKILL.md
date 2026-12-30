@@ -161,6 +161,12 @@ ext.shadowedClasses = [
     'org.oscim.renderer.bucket.LineBucket',
     'org.oscim.renderer.bucket.RenderBuckets',
 ]
+// The originals they were copied from. The build of the app fails when one is
+// missing or the bundled vtm has another, and shows the value (SHA-256).
+ext.shadowedClassOrigins = [
+    'org.oscim.renderer.bucket.LineBucket': '<sha256>',
+    'org.oscim.renderer.bucket.RenderBuckets': '<sha256>',
+]
 ```
 
 **App's `android/app/build.gradle` must apply the stripping script:**
@@ -428,18 +434,15 @@ dependencies {
   compileOnly project(':react-native-mapsforge-vtm')
 
   // vtm — compile-time only (compileOnly does not pull transitive deps).
-  // vtm has no published artifacts since 0.31.0 (jitpack build broken, Maven
-  // publishing disabled) — it ships VENDORED inside the parent library and
-  // is provided at runtime.  Compile against jitpack 0.29.0 instead: of the
-  // bucket classes only TextBucket changed since then, so shadowed copies of
-  // the others (LineBucket, RenderBuckets, ...) are compatible.
-  compileOnly 'com.github.mapsforge.vtm:vtm:0.29.0'
-  compileOnly 'com.github.mapsforge.vtm:vtm-android:0.29.0'
+  // It ships VENDORED inside the parent library and is provided at runtime:
+  // compile against the same jars. They include vtm-jts.
+  compileOnly fileTree(
+    dir: new File(project(':react-native-mapsforge-vtm').projectDir, 'libs'),
+    include: '**/*.jar', exclude: '**/*-natives-*.jar')
 
   // Conditional: only if the extension uses JTS geometry classes.
-  // The parent library includes these; add them if the extension
+  // The parent library includes it; add it if the extension
   // directly references JTS types.
-  compileOnly 'com.github.mapsforge.vtm:vtm-jts:0.29.0'
   compileOnly 'org.locationtech.jts:jts-core:1.20.0'
 }
 ```
