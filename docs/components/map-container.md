@@ -61,6 +61,8 @@ Set initial tilt, bearing, or roll values, and constrain their ranges:
 - [Mercator math](../api/mercator-math.md) and the reanimated overlays don't
   know heights nor the globe.
 - `LayerScreenLine` draws straight lines on the screen, not along the ground.
+- [`TerrainCursor`](./terrain-cursor.md) lays a cursor on the ground at the
+  center of the map.
 
 ### Events
 

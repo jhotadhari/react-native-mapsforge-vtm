@@ -2,6 +2,7 @@ package com.jhotadhari.reactnative.mapsforge.vtm.views;
 
 import android.app.ActivityManager;
 import android.content.Context;
+import android.graphics.Bitmap;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
@@ -15,9 +16,11 @@ import com.jhotadhari.reactnative.mapsforge.vtm.Utils;
 
 import org.mapsforge.map.layer.hills.DemFolder;
 import org.oscim.android.MapView;
+import org.oscim.android.canvas.AndroidBitmap;
 import org.oscim.layers.tile.terrain.ElevationSource;
 import org.oscim.layers.tile.terrain.TerrainLayer;
 import org.oscim.layers.tile.terrain.TerrainRenderer;
+import org.oscim.map.Map;
 
 import java.util.Objects;
 
@@ -48,6 +51,12 @@ class TerrainController {
 	private String hgtDirPath;
 	private boolean resumed = true;
 
+	/** The picture that the layer has. */
+	@Nullable
+	private Bitmap cursorPicture;
+	/** The terrain becomes ready on the GL thread, an event follows. */
+	private final Map.UpdateListener mapListener = ( event, position ) -> updateCursorOwner();
+
 	/**
 	 * @param onLowMemory called while the map is visible, once until 3D is switched on again
 	 */
@@ -75,10 +84,30 @@ class TerrainController {
 			layer.setExaggeration( exaggeration );
 			// Its place doesn't matter. Behind the gesture layer, as that has to stay the first.
 			mapView.map().layers().add( Math.min( 1, mapView.map().layers().size() ), layer );
+			mapView.map().events.bind( mapListener );
+			updateCursor();
 			mapView.map().updateMap( true );
 			scheduleMemoryCheck();
 		} else {
 			layer.setExaggeration( exaggeration );
+		}
+	}
+
+	void updateCursor() {
+		TerrainCursorView view = TerrainCursorView.get( nativeNodeHandle );
+		Bitmap picture = view == null ? null : view.getPicture();
+		if ( layer != null && picture != cursorPicture ) {
+			cursorPicture = picture;
+			layer.setCursor( picture == null ? null : new AndroidBitmap( picture ) );
+		}
+		updateCursorOwner();
+	}
+
+	/** Either the map draws the cursor, or the view does. */
+	private void updateCursorOwner() {
+		TerrainCursorView view = TerrainCursorView.get( nativeNodeHandle );
+		if ( view != null ) {
+			view.setShownByMap( layer != null && cursorPicture != null && layer.tileRenderer().isReady() );
 		}
 	}
 
@@ -94,6 +123,9 @@ class TerrainController {
 		if ( oldSource != null ) {
 			oldSource.close();
 		}
+		mapView.map().events.unbind( mapListener );
+		cursorPicture = null;
+		updateCursorOwner();
 		mapView.map().layers().remove( old );
 		MapMutationQueue.get( nativeNodeHandle, mapView ).releaseUnmanagedLayer( old );
 		mapView.map().updateMap( true );
@@ -125,6 +157,9 @@ class TerrainController {
 		}
 		layer = null;
 		source = null;
+		cursorPicture = null;
+		mapView.map().events.unbind( mapListener );
+		updateCursorOwner();
 	}
 
 	/**

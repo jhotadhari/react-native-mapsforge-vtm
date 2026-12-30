@@ -24,6 +24,7 @@ import com.jhotadhari.reactnative.mapsforge.vtm.modules.LayerShape;
 import com.jhotadhari.reactnative.mapsforge.vtm.modules.MapContainer;
 import com.jhotadhari.reactnative.mapsforge.vtm.modules.LayerBitmapTile;
 import com.jhotadhari.reactnative.mapsforge.vtm.views.MapsforgeVtmViewManager;
+import com.jhotadhari.reactnative.mapsforge.vtm.views.TerrainCursorViewManager;
 import com.jhotadhari.reactnative.mapsforge.vtm.views.VtmAnchorViewManager;
 
 import java.util.ArrayList;
@@ -41,6 +42,7 @@ public class MapsforgeVtmViewPackage extends BaseReactPackage implements ReactPa
 		List<ViewManager> viewManagers = new ArrayList<>();
 		viewManagers.add( new MapsforgeVtmViewManager() );
 		viewManagers.add( new VtmAnchorViewManager() );
+		viewManagers.add( new TerrainCursorViewManager() );
 		return viewManagers;
 	}
 
@@ -110,6 +112,14 @@ public class MapsforgeVtmViewPackage extends BaseReactPackage implements ReactPa
 				map.put( VtmAnchorViewManager.NAME, new ReactModuleInfo(
 					VtmAnchorViewManager.NAME, 		// name
 					VtmAnchorViewManager.NAME, 		// className
+					false,							// canOverrideExistingModule
+					false,							// needsEagerInit
+					false,							// isCxxModule
+					true							// isTurboModule
+				) );
+				map.put( TerrainCursorViewManager.NAME, new ReactModuleInfo(
+					TerrainCursorViewManager.NAME, 	// name
+					TerrainCursorViewManager.NAME, 	// className
 					false,							// canOverrideExistingModule
 					false,							// needsEagerInit
 					false,							// isCxxModule

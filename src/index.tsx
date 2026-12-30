@@ -68,6 +68,9 @@ import type {
 	ScreenPosition as ScreenLineScreenPosition,
 } from './NativeModules/NativeScreenLine';
 
+import TerrainCursor from './components/TerrainCursor';
+import type { TerrainCursorProps } from './components/TerrainCursor';
+
 import LayerShape from './components/LayerShape';
 import type {
 	LayerShapeGestureResponse,
@@ -252,6 +255,10 @@ export {
 	type LineResponse,
 	type LayerScreenLineProps,
 	type ScreenLineScreenPosition,
+
+	// TerrainCursor.
+	TerrainCursor,
+	type TerrainCursorProps,
 
 	// LayerShape and NativeLayerShape.
 	LayerShape,

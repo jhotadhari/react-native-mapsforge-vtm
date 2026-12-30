@@ -10,7 +10,9 @@ Under `android/src/main/java/com/jhotadhari/reactnative/mapsforge/vtm/`:
   etc.), each extending its codegen-generated `NativeXxxSpec` base class.
 - `views/` — `MapFragment` (the vtm `MapView` host), `MapsforgeVtmView`, `MapsforgeVtmViewManager`
   (implements the codegen-generated Fabric manager interface), `VtmAnchorView` + `VtmAnchorViewManager`
-  (the invisible anchor host component the committed-tree walk reads).
+  (the invisible anchor host component the committed-tree walk reads), `TerrainController` (3D terrain
+  of one map), `TerrainCursorView` + `TerrainCursorViewManager` (draws its React children into a picture
+  that the terrain shows at the center of the map; shows them itself while there is no terrain).
 - `layer/` — custom vtm layer subclasses and shared-layer infrastructure: `PathLayer`, `VectorLayer`,
   `ItemizedLayer`, `GestureLayer` (vtm layer subclasses); `LayerManager` (base class for shared-layer
   managers — owns `ensureSharedLayer()`, entry lifecycle, gesture delegation); `PathLayerJtsWrapper`
