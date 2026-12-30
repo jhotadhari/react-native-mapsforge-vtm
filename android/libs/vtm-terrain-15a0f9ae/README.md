@@ -12,6 +12,11 @@ the globe, at exactly this commit:
 The changes are offered to upstream in
 https://github.com/mapsforge/vtm/discussions/1039.
 
+**License:** vtm is under the LGPL v3 ([COPYING.LESSER](COPYING.LESSER),
+[COPYING](COPYING)), with the constraints of its sections 4(d) and 4(e) waived
+by its authors. These jars contain a modified version. Its source is the commit
+above.
+
 **Why vendored:** vtm has no published artifacts since 0.31.0. The JitPack
 build is broken, and upstream disabled Maven publishing after the OSSRH
 end-of-life (mapsforge/vtm PR #1234) and documents `publishToMavenLocal`

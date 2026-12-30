@@ -249,8 +249,8 @@ changes — small same-tile pans produce no re-render.
 ### Threading model
 
 All `mapView.map().layers()` mutations flow through `MapMutationQueue.flush()` on the UI thread
-(delegating to `LayerStackController`), with two sanctioned exceptions: `removeLayerSync()` during
-teardown and `MapFragment`'s internal `GestureLayer`. Full details (the ASCII diagram, key rules,
+(delegating to `LayerStackController`), with three sanctioned exceptions: `removeLayerSync()` during
+teardown, `MapFragment`'s internal `GestureLayer` and the terrain layer of `TerrainController`. Full details (the ASCII diagram, key rules,
 what still runs on the native-modules thread) are in
 `android/src/main/java/com/jhotadhari/reactnative/mapsforge/vtm/AGENTS.md`.
 

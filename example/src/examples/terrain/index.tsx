@@ -101,7 +101,7 @@ const ExampleComponent: FC<{ height: number; width: number }> = ({
 						/>
 					</ControlRow>
 					<StatusLine
-						label="Last tap on the path"
+						label="Status"
 						value={status}
 					/>
 				</ControlSection>

@@ -47,9 +47,9 @@ Set initial tilt, bearing, or roll values, and constrain their ranges:
 |---|---|---|---|
 | `terrainEnabled` | `boolean` | `false` | Draws the ground with its heights. Everything that lies on the map (tiles, hillshading, paths, shapes) follows it; labels and markers stand on it and are hidden behind mountains. |
 | `globeEnabled` | `boolean` | `false` | With terrain: below about zoom 5 the map is a globe. Needs a layer that has tiles there. |
-| `heightMultiplier` | `number` | `1` | With terrain: draws mountains this many times as high. Elevations that you query stay true. |
+| `heightMultiplier` | `number` | `1` | With terrain: draws mountains this many times as high, 1 is true to scale. Use a positive number. Elevations that you query stay true. |
 | `terrainHgtDirPath` | `string \| null` | — | With terrain: folder with the `.hgt` files. Without it the ground is even. Independent of `hgtDirPath`. |
-| `onTerrainLowMemory` | `() => void` | — | The device runs low on memory while terrain is shown. Switch it off, otherwise Android may stop the app. Checked every 5 seconds, sent once. |
+| `onTerrainLowMemory` | `() => void` | — | The device runs low on memory while terrain is shown. Switch it off, otherwise Android may stop the app. Checked every 5 seconds, sent once until the app is resumed or terrain is switched on again. |
 
 - The props don't tilt the map: use `tilt` or `useMap().easeTo({ tilt: 50 })`.
 - Terrain takes about 55 to 100 MB of graphics memory, the globe about 120 MB
@@ -60,7 +60,8 @@ Set initial tilt, bearing, or roll values, and constrain their ranges:
   screen, and don't find what is hidden.
 - [Mercator math](../api/mercator-math.md) and the reanimated overlays don't
   know heights nor the globe.
-- `LayerScreenLine` draws straight lines on the screen, not along the ground.
+- [`LayerScreenLine`](./layer-screen-line.md) runs along the ground, and is faint
+  where it is hidden.
 
 ### Events
 

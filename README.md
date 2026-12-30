@@ -156,7 +156,8 @@ or [fork the repository and make pull requests](./CONTRIBUTING.md).
 
 ## License
 
-MIT
+MIT. The bundled vtm is under the LGPL v3 and modified, see
+[its README](./android/libs/vtm-terrain-15a0f9ae/README.md) for the source and the license.
 
 ## Apps using react-native-mapsforge-vtm
 
@@ -181,10 +182,11 @@ This library is a React Native wrapper around [mapsforge/vtm](https://github.com
 - [lodash-es](https://lodash.com) — tree-shakeable utility functions
 
 **Native (Android)** — bundled via Gradle:
-- [vtm](https://github.com/mapsforge/vtm) (0.29.0) — the rendering engine, plus
+- [vtm](https://github.com/mapsforge/vtm) (after 0.31.0, from
+  [our fork](https://github.com/jhotadhari/vtm) with 3D terrain and globe) — the rendering engine, plus
   `vtm-android`, `vtm-themes`, `vtm-jts`, `vtm-http`, `vtm-mvt`, `vtm-android-mvt`,
   and `vtm-hillshading`
-- [mapsforge](https://github.com/mapsforge/mapsforge) (0.29.0) — map file reader (`mapsforge-core`,
+- [mapsforge](https://github.com/mapsforge/mapsforge) (0.30.0) — map file reader (`mapsforge-core`,
   `mapsforge-map`, `mapsforge-map-android`)
 - [JTS Topology Suite](https://github.com/locationtech/jts) (`jts-core:1.20.0`) —
   geometry engine for path and shape layers
