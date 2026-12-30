@@ -129,7 +129,7 @@ interface MapViewProps extends ViewProps {
 	compassEnabled?: boolean;
 	/** 3D: draws the ground with its heights. */
 	terrainEnabled?: boolean;
-	/** With terrain: the map becomes a globe when zoomed out. */
+	/** The map becomes a globe when zoomed out, also without terrain. */
 	globeEnabled?: boolean;
 	/** With terrain: how many times as high mountains are drawn. */
 	heightMultiplier?: Double;
@@ -143,7 +143,7 @@ interface MapViewProps extends ViewProps {
 	onTap?: DirectEventHandler<Readonly<TapEventResponse>> | null;
 	onLongPress?: DirectEventHandler<Readonly<LongPressEventResponse>> | null;
 	onDeviceAzimuth?: DirectEventHandler<Readonly<DeviceAzimuth>> | null;
-	/** Memory runs low while terrain is shown: time to switch it off. */
+	/** Memory runs low while terrain or globe are shown: time to switch them off. */
 	onTerrainLowMemory?: DirectEventHandler<Readonly<{}>> | null;
 	/**
 	 * Fired when an anchor view is added or removed under the map's wrapper

@@ -11,8 +11,8 @@ Under `android/src/main/java/com/jhotadhari/reactnative/mapsforge/vtm/`:
 - `views/` — `MapFragment` (the vtm `MapView` host), `MapsforgeVtmView`, `MapsforgeVtmViewManager`
   (implements the codegen-generated Fabric manager interface), `VtmAnchorView` + `VtmAnchorViewManager`
   (the invisible anchor host component the committed-tree walk reads), `TerrainController` (3D terrain
-  and globe of one map: creates and removes vtm's `TerrainLayer`, frees its textures while paused,
-  watches the memory).
+  and globe of one map: creates and removes vtm's `TerrainLayer`, for a globe without terrain only while
+  zoomed out, frees its textures while paused, watches the memory).
 - `layer/` — custom vtm layer subclasses and shared-layer infrastructure: `PathLayer`, `VectorLayer`,
   `ItemizedLayer`, `GestureLayer` (vtm layer subclasses); `LayerManager` (base class for shared-layer
   managers — owns `ensureSharedLayer()`, entry lifecycle, gesture delegation); `PathLayerJtsWrapper`
