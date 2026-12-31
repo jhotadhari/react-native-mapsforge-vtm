@@ -487,7 +487,7 @@ It uses a three-pronged approach, all scoped to the current build:
    first. When no vendored JAR is present (older releases), the script
    falls back to resolving the vtm artifact by coordinates and patching
    the Gradle cache copy plus any transform-cache duplicates. See
-   `android/libs/vtm-terrain-15a0f9ae/README.md` for how the vendored jars are built.
+   `android/libs/vtm-terrain-313d7e8c/README.md` for how the vendored jars are built.
 
 2. **Configuration-time source exclusion** — the script excludes shadowed
    `.java` source files from the core library's compilation using Gradle's

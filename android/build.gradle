@@ -105,16 +105,16 @@ dependencies {
   //
   // Vendored jars, built from the fork with 3D terrain and globe (see the README
   // next to them). vtm has no published artifacts since 0.31.0.
-  implementation files('libs/vtm-terrain-15a0f9ae/vtm-terrain-15a0f9ae.jar')
-  implementation files('libs/vtm-terrain-15a0f9ae/vtm-themes-terrain-15a0f9ae.jar')
+  implementation files('libs/vtm-terrain-313d7e8c/vtm-terrain-313d7e8c.jar')
+  implementation files('libs/vtm-terrain-313d7e8c/vtm-themes-terrain-313d7e8c.jar')
   implementation 'androidx.documentfile:documentfile:1.1.0'
 
   // vtm Android
-  runtimeOnly files('libs/vtm-terrain-15a0f9ae/vtm-android-terrain-15a0f9ae-natives-armeabi-v7a.jar')
-  runtimeOnly files('libs/vtm-terrain-15a0f9ae/vtm-android-terrain-15a0f9ae-natives-arm64-v8a.jar')
-  runtimeOnly files('libs/vtm-terrain-15a0f9ae/vtm-android-terrain-15a0f9ae-natives-x86.jar')
-  runtimeOnly files('libs/vtm-terrain-15a0f9ae/vtm-android-terrain-15a0f9ae-natives-x86_64.jar')
-  implementation files('libs/vtm-terrain-15a0f9ae/vtm-android-terrain-15a0f9ae.jar')
+  runtimeOnly files('libs/vtm-terrain-313d7e8c/vtm-android-terrain-313d7e8c-natives-armeabi-v7a.jar')
+  runtimeOnly files('libs/vtm-terrain-313d7e8c/vtm-android-terrain-313d7e8c-natives-arm64-v8a.jar')
+  runtimeOnly files('libs/vtm-terrain-313d7e8c/vtm-android-terrain-313d7e8c-natives-x86.jar')
+  runtimeOnly files('libs/vtm-terrain-313d7e8c/vtm-android-terrain-313d7e8c-natives-x86_64.jar')
+  implementation files('libs/vtm-terrain-313d7e8c/vtm-android-terrain-313d7e8c.jar')
   implementation 'com.caverock:androidsvg:1.4'
 
 //	// vtm Android (libGDX)
@@ -128,20 +128,20 @@ dependencies {
 //	implementation 'com.badlogicgames.gdx:gdx-backend-android:1.11.0'
 
   // vtm JTS overlays
-  implementation files('libs/vtm-terrain-15a0f9ae/vtm-jts-terrain-15a0f9ae.jar')
+  implementation files('libs/vtm-terrain-313d7e8c/vtm-jts-terrain-313d7e8c.jar')
   implementation 'org.locationtech.jts:jts-core:1.20.0'
   // vtm Online tiles
-  implementation files('libs/vtm-terrain-15a0f9ae/vtm-http-terrain-15a0f9ae.jar')
+  implementation files('libs/vtm-terrain-313d7e8c/vtm-http-terrain-313d7e8c.jar')
   implementation 'com.squareup.okhttp3:okhttp:4.12.0'
   implementation 'com.squareup.okio:okio:3.12.0'
   // vtm MBTiles
-  implementation files('libs/vtm-terrain-15a0f9ae/vtm-android-mvt-terrain-15a0f9ae.jar')
-  implementation files('libs/vtm-terrain-15a0f9ae/vtm-mvt-terrain-15a0f9ae.jar')
+  implementation files('libs/vtm-terrain-313d7e8c/vtm-android-mvt-terrain-313d7e8c.jar')
+  implementation files('libs/vtm-terrain-313d7e8c/vtm-mvt-terrain-313d7e8c.jar')
   implementation 'com.google.protobuf:protobuf-java:3.25.8'
   implementation 'io.github.ci-cmg:mapbox-vector-tile:4.0.6'
   // vtm Hillshading
   // mapsforge: keep the version that the vendored vtm is built against.
-  implementation files('libs/vtm-terrain-15a0f9ae/vtm-hillshading-terrain-15a0f9ae.jar')
+  implementation files('libs/vtm-terrain-313d7e8c/vtm-hillshading-terrain-313d7e8c.jar')
   implementation 'com.github.mapsforge.mapsforge:mapsforge-core:0.30.0'
   implementation 'com.github.mapsforge.mapsforge:mapsforge-map:0.30.0'
   implementation 'com.github.mapsforge.mapsforge:mapsforge-map-android:0.30.0'
