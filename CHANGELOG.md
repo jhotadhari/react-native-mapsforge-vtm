@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   `MapContainer`. See [MapContainer](docs/components/map-container.md).
 - **`LayerScreenLine` on the ground** — with 3D terrain the line runs over
   mountains and around the globe, and is faint where it is hidden.
+- **`TerrainCursor`** — lays any React content on the 3D terrain at the center
+  of the map. It follows the shape of the ground without lagging behind. See
+  [TerrainCursor](docs/components/terrain-cursor.md).
 - **`shadowedClassOrigins` for extensions** — `strip-vtm-classes.gradle` stops
   the build when an extension replaces a vtm class with a copy of another
   version, or doesn't say which version it copied.

@@ -5,6 +5,7 @@ import {
 	LayerHillshading,
 	LayerPath,
 	MapContainer,
+	TerrainCursor,
 	useMap,
 	type Position,
 } from 'react-native-mapsforge-vtm';
@@ -132,10 +133,33 @@ const ExampleComponent: FC<{ height: number; width: number }> = ({
 						}
 					/>
 				</MapContainer>
+				<View
+					style={styles.cursorWrapper}
+					pointerEvents="none"
+				>
+					<TerrainCursor nativeNodeHandle={nativeNodeHandle}>
+						<View style={styles.cursor} />
+					</TerrainCursor>
+				</View>
 			</View>
 		</View>
 	);
 };
+
+const styles = StyleSheet.create({
+	cursorWrapper: {
+		...StyleSheet.absoluteFill,
+		alignItems: 'center',
+		justifyContent: 'center',
+	},
+	cursor: {
+		width: 50,
+		height: 50,
+		borderRadius: 25,
+		borderWidth: 6,
+		borderColor: '#ff0000',
+	},
+});
 
 export default {
 	ExampleComponent,

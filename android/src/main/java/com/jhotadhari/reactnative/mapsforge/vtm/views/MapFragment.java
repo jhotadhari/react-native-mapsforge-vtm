@@ -430,6 +430,13 @@ public class MapFragment extends Fragment {
 		parent.applyTerrain( terrainController );
 	}
 
+	/** The {@link TerrainCursorView} of this map, or its picture, has changed. */
+	void updateTerrainCursor() {
+		if ( null != terrainController ) {
+			terrainController.updateCursor();
+		}
+	}
+
 	/**
 	 * Start or stop the device-compass sensor based on the current
 	 * {@code compassEnabled} prop on the parent {@link MapsforgeVtmView}.

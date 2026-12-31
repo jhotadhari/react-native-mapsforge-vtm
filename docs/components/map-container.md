@@ -62,6 +62,8 @@ Set initial tilt, bearing, or roll values, and constrain their ranges:
   know heights nor the globe.
 - [`LayerScreenLine`](./layer-screen-line.md) runs along the ground, and is faint
   where it is hidden.
+- [`TerrainCursor`](./terrain-cursor.md) lays a cursor on the ground at the
+  center of the map.
 
 ### Events
 
