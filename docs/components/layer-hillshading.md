@@ -55,7 +55,8 @@ You can get HGT files at 3 arc-second resolution from
 
 Tiles with 3 arc seconds (1201 × 1201) and with 1 arc second (3601 × 3601) work,
 also mixed in one folder. They can be inside `.zip` files, also in folders inside
-the zip. Unpacked files are faster to read and take less memory.
+the zip. Unpacked files are faster to read and take less memory. For altitude
+and 3D terrain, a tile that is there both ways is read from the unpacked file.
 
 ## 1 arc second and `isHqEnabled`
 

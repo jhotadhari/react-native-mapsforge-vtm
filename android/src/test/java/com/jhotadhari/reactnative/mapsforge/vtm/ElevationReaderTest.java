@@ -5,6 +5,7 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 import android.content.ContentProvider;
+import android.content.ContentResolver;
 import android.content.ContentValues;
 import android.database.Cursor;
 import android.database.MatrixCursor;
@@ -15,9 +16,12 @@ import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 import org.junit.runner.RunWith;
+import org.mapsforge.map.android.hills.DemFileAndroidContent;
 import org.mapsforge.map.android.hills.DemFileZipEntryAndroidContent;
 import org.mapsforge.map.android.hills.DemFolderAndroidContent;
 import org.mapsforge.map.layer.hills.DemFile;
+import org.mapsforge.map.layer.hills.DemFileFS;
+import org.mapsforge.map.layer.hills.DemFileZipEntryFS;
 import org.mapsforge.map.layer.hills.DemFolder;
 import org.mapsforge.map.layer.hills.DemFolderFS;
 import org.robolectric.Robolectric;
@@ -200,6 +204,62 @@ public class ElevationReaderTest {
 		) );
 
 		assertEquals( 123, reader.getElevationBlocking( -66.5, -16.5 ), 1e-6 );
+	}
+
+	/** A folder that lists {@code files} in exactly this order. */
+	private static DemFolder folderOf( DemFile... files ) {
+		return new DemFolder() {
+			@Override
+			public Iterable<DemFolder> subs() {
+				return Collections.emptyList();
+			}
+
+			@Override
+			public Iterable<DemFile> files() {
+				return Arrays.asList( files );
+			}
+		};
+	}
+
+	private static void assertHeight( int expected, DemFile... files ) {
+		ElevationReader reader = new ElevationReader( folderOf( files ) );
+
+		assertEquals( expected, reader.getElevationBlocking( 11.5, 47.5 ), 1e-6 );
+	}
+
+	@Test
+	public void prefersALooseFileToAZippedOne() throws IOException {
+		File file = write( tmp.newFile( "N47E011.hgt" ), tile( 3, 1 ) );
+		File zipFile = write( tmp.newFile( "E011.zip" ), zip( "E011/N47E011.hgt", tile( 3, 2 ) ) );
+		DemFile loose = new DemFileFS( file );
+		DemFile zipped = new DemFileZipEntryFS( zipFile, "E011/N47E011.hgt", 3 * 3 * 2 );
+
+		assertHeight( 1, loose, zipped );
+		assertHeight( 1, zipped, loose );
+	}
+
+	@Test
+	public void prefersALooseContentFileToAZippedOne() throws IOException {
+		byte[] plain = tile( 3, 1 );
+		byte[] zipped = zip( "E011/N47E011.hgt", tile( 3, 2 ) );
+		Uri fileUri = Uri.parse( "content://dem/N47E011.hgt" );
+		Uri zipUri = Uri.parse( "content://dem/E011.zip" );
+		ContentResolver resolver = RuntimeEnvironment.getApplication().getContentResolver();
+		Shadows.shadowOf( resolver ).registerInputStreamSupplier( fileUri, () -> new ByteArrayInputStream( plain ) );
+		Shadows.shadowOf( resolver ).registerInputStreamSupplier( zipUri, () -> new ByteArrayInputStream( zipped ) );
+		DemFile loose = new DemFileAndroidContent(
+			new DemFolderAndroidContent.Entry( fileUri, "N47E011.hgt", false, plain.length ),
+			resolver
+		);
+		DemFile entry = new DemFileZipEntryAndroidContent(
+			"E011/N47E011.hgt",
+			plain.length,
+			new DemFolderAndroidContent.Entry( zipUri, "E011.zip", false, zipped.length ),
+			resolver
+		);
+
+		assertHeight( 1, loose, entry );
+		assertHeight( 1, entry, loose );
 	}
 
 	@Test
