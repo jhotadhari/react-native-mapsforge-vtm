@@ -36,6 +36,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   and in. The file has to name that level in its metadata (`maxzoom`).
 - **`LayerScreenLine` after the GL context was lost** — its shader is created
   again.
+- **`enabledZoomMin` and `enabledZoomMax` with several layers** — only the last
+  layer of a type followed them, the others kept the state they had.
+- **Battery: the compass stops in the background** — with a foreground service
+  it went on.
+- **Battery: labels of several vector maps** — with two or more `LayerMapsforge`
+  with labels the map was drawn again and again while nothing moved.
+- **Memory: layers outside of their enabled zoom levels** no longer load tiles.
 - **Taps on a turned or tilted map** — paths and shapes were searched with a
   distance that shrank to almost nothing when the map was turned by 90°.
 - **`computeViewportBbox` / `useViewportBbox` on a tilted map** — the box was
