@@ -17,9 +17,11 @@ import com.jhotadhari.reactnative.mapsforge.vtm.Utils;
 import org.mapsforge.map.layer.hills.DemFolder;
 import org.oscim.android.MapView;
 import org.oscim.android.canvas.AndroidBitmap;
+import org.oscim.core.MapPosition;
 import org.oscim.layers.tile.terrain.ElevationSource;
 import org.oscim.layers.tile.terrain.TerrainLayer;
 import org.oscim.layers.tile.terrain.TerrainRenderer;
+import org.oscim.map.Globe;
 import org.oscim.map.Map;
 
 import java.util.Objects;
@@ -38,6 +40,14 @@ class TerrainController {
 	/** Elevation files that are open at once. They are memory-mapped, so this costs no heap. */
 	private static final int MAX_ELEVATION_TILES = 25;
 
+	/**
+	 * Without terrain, the layer is only there where the map is a globe: it takes memory, and hides
+	 * buildings. It is added shortly before the map starts to bend, so that its textures are ready,
+	 * and removed later than that, so that it doesn't come and go while zooming around one value.
+	 */
+	private static final double GLOBE_ADD_ZOOM = Globe.FLAT_ZOOM + 0.5;
+	private static final double GLOBE_REMOVE_ZOOM = Globe.FLAT_ZOOM + 1;
+
 	private final MapView mapView;
 	private final int nativeNodeHandle;
 	private final Runnable onLowMemory;
@@ -47,8 +57,27 @@ class TerrainController {
 	private TerrainLayer layer;
 	@Nullable
 	private Source source;
+	/** What {@link #layer} was created with. */
+	private boolean layerGlobe;
+	@Nullable
+	private String layerHgtDirPath;
+
+	private boolean terrain;
 	private boolean globe;
+	private float exaggeration = 1;
+	@Nullable
 	private String hgtDirPath;
+
+	private final Runnable memoryCheck = this::checkMemory;
+	private final Runnable apply = this::apply;
+	private final Map.UpdateListener zoomListener = ( event, position ) -> {
+		// Not here: layers must not change while the map tells its listeners.
+		if ( isNeeded( position ) != ( layer != null ) ) {
+			handler.removeCallbacks( apply );
+			handler.post( apply );
+		}
+	};
+	private boolean listensToZoom;
 	private boolean resumed = true;
 	private boolean destroyed;
 
@@ -69,18 +98,55 @@ class TerrainController {
 	}
 
 	/**
+	 * @param terrain    draw the ground with its heights
+	 * @param globe      the map becomes a globe when zoomed out, also without terrain
 	 * @param hgtDirPath null or empty for even ground
 	 */
-	void update( boolean enabled, boolean globe, float exaggeration, @Nullable String hgtDirPath ) {
-		if ( layer != null && ( !enabled || globe != this.globe || !Objects.equals( hgtDirPath, this.hgtDirPath ) ) ) {
+	void update( boolean terrain, boolean globe, float exaggeration, @Nullable String hgtDirPath ) {
+		this.terrain = terrain;
+		this.globe = globe;
+		this.exaggeration = exaggeration;
+		this.hgtDirPath = terrain ? hgtDirPath : null;
+		listenToZoom( globe && !terrain );
+		apply();
+	}
+
+	private void listenToZoom( boolean listen ) {
+		if ( listen == listensToZoom ) {
+			return;
+		}
+		listensToZoom = listen;
+		if ( listen ) {
+			mapView.map().events.bind( zoomListener );
+		} else {
+			mapView.map().events.unbind( zoomListener );
+		}
+	}
+
+	private boolean isNeeded( MapPosition position ) {
+		return terrain || globe && getGlobeZoom( position ) < ( layer == null ? GLOBE_ADD_ZOOM : GLOBE_REMOVE_ZOOM );
+	}
+
+	/** Zoom at the equator, where the globe has the same size. {@link Globe} counts like this. */
+	private static double getGlobeZoom( MapPosition position ) {
+		return position.getZoom() - Math.log( Math.cos( Math.toRadians( position.getLatitude() ) ) ) / Math.log( 2 );
+	}
+
+	private void apply() {
+		handler.removeCallbacks( apply );
+		if ( destroyed ) {
+			return;
+		}
+		boolean needed = isNeeded( mapView.map().getMapPosition() );
+		if ( layer != null && ( !needed || globe != layerGlobe || !Objects.equals( hgtDirPath, layerHgtDirPath ) ) ) {
 			remove();
 		}
-		if ( !enabled ) {
+		if ( !needed ) {
 			return;
 		}
 		if ( layer == null ) {
-			this.globe = globe;
-			this.hgtDirPath = hgtDirPath;
+			layerGlobe = globe;
+			layerHgtDirPath = hgtDirPath;
 			source = hgtDirPath == null || hgtDirPath.isEmpty() ? null : new Source( mapView.getContext(), hgtDirPath );
 			layer = new TerrainLayer( mapView.map(), source, globe );
 			layer.setExaggeration( exaggeration );
@@ -114,7 +180,7 @@ class TerrainController {
 	}
 
 	private void remove() {
-		handler.removeCallbacksAndMessages( null );
+		handler.removeCallbacks( memoryCheck );
 		TerrainLayer old = layer;
 		Source oldSource = source;
 		layer = null;
@@ -147,7 +213,7 @@ class TerrainController {
 	/** The textures are drawn again with the first frame after {@link #onResume}. */
 	void onPause() {
 		resumed = false;
-		handler.removeCallbacksAndMessages( null );
+		handler.removeCallbacks( memoryCheck );
 		if ( layer != null ) {
 			TerrainRenderer renderer = (TerrainRenderer) layer.tileRenderer();
 			mapView.queueEvent( renderer::releaseTextures );
@@ -165,6 +231,7 @@ class TerrainController {
 	/** When the map is destroyed, it detaches its layers itself. */
 	void destroy() {
 		destroyed = true;
+		listenToZoom( false );
 		handler.removeCallbacksAndMessages( null );
 		if ( source != null ) {
 			source.close();
@@ -181,21 +248,23 @@ class TerrainController {
 	 * ({@code TRIM_MEMORY_RUNNING_*}), so this has to look itself.
 	 */
 	private void scheduleMemoryCheck() {
-		handler.removeCallbacksAndMessages( null );
-		handler.postDelayed( () -> {
-			if ( layer == null || !resumed ) {
-				return;
-			}
-			ActivityManager manager = (ActivityManager) mapView.getContext().getSystemService( Context.ACTIVITY_SERVICE );
-			ActivityManager.MemoryInfo info = new ActivityManager.MemoryInfo();
-			manager.getMemoryInfo( info );
-			if ( info.lowMemory ) {
-				Log.w( TAG, "Low memory: " + ( info.availMem >> 20 ) + " MB available" );
-				onLowMemory.run();
-			} else {
-				scheduleMemoryCheck();
-			}
-		}, MEMORY_CHECK_MS );
+		handler.removeCallbacks( memoryCheck );
+		handler.postDelayed( memoryCheck, MEMORY_CHECK_MS );
+	}
+
+	private void checkMemory() {
+		if ( layer == null || !resumed ) {
+			return;
+		}
+		ActivityManager manager = (ActivityManager) mapView.getContext().getSystemService( Context.ACTIVITY_SERVICE );
+		ActivityManager.MemoryInfo info = new ActivityManager.MemoryInfo();
+		manager.getMemoryInfo( info );
+		if ( info.lowMemory ) {
+			Log.w( TAG, "Low memory: " + ( info.availMem >> 20 ) + " MB available" );
+			onLowMemory.run();
+		} else {
+			scheduleMemoryCheck();
+		}
 	}
 
 	/** Opens the folder on a loader thread, as listing its files can take a while. */
