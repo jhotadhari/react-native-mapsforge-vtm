@@ -6,7 +6,7 @@ which is upstream's `master` at `8f26d718` (after 0.31.0) plus 3D terrain, the
 globe and a few fixes, at exactly this commit:
 
 ```
-313d7e8cdfdd5f7ec04ed83408d5caa89805bb65
+ee058d07bd388755070f5c05abf7f2b8f26f72bd
 ```
 
 Terrain and globe, as they are on the branch `feature/terrain`, are offered to upstream in
@@ -27,7 +27,7 @@ instead.
 
 ```bash
 git clone https://github.com/jhotadhari/vtm.git && cd vtm
-git checkout 313d7e8cdfdd5f7ec04ed83408d5caa89805bb65
+git checkout ee058d07bd388755070f5c05abf7f2b8f26f72bd
 ANDROID_HOME=<sdk> ./gradlew \
   :vtm:jar :vtm-themes:jar :vtm-android:jar :vtm-jts:jar :vtm-http:jar \
   :vtm-mvt:jar :vtm-android-mvt:jar :vtm-hillshading:jar \
@@ -36,7 +36,7 @@ ANDROID_HOME=<sdk> ./gradlew \
 ```
 
 The build writes `<module>/build/libs/*-master-SNAPSHOT*.jar`. They are copied
-here with `master-SNAPSHOT` replaced by `terrain-313d7e8c`. The folder must have
+here with `master-SNAPSHOT` replaced by `terrain-ee058d07`. The folder must have
 the name of the core jar (`<folder>/<folder>.jar`):
 `strip-vtm-classes.gradle` finds the jar that way.
 

@@ -46,6 +46,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - **Battery: a core that stayed busy** — when the map was not drawn, for example
   in the background, an update of a layer could run in circles until the next
   frame.
+- **Battery: leaving the app while the map moves** — the movement was calculated
+  again and again in the background. It ends when the app is opened again.
 - **Memory: layers outside of their enabled zoom levels** no longer load tiles.
 - **Taps on a turned or tilted map** — paths and shapes were searched with a
   distance that shrank to almost nothing when the map was turned by 90°.
