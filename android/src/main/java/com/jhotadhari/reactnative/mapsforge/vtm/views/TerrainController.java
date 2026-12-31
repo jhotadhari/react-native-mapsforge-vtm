@@ -196,17 +196,6 @@ class TerrainController {
 		updateCursorOwner();
 		mapView.map().layers().remove( old );
 		MapMutationQueue.get( nativeNodeHandle, mapView ).releaseUnmanagedLayer( old );
-		// After the frame that is being drawn, which would set the ground again. Labels are only placed
-		// anew when the map moves, and those behind mountains have to come back.
-		mapView.queueEvent( () -> {
-			mapView.map().viewport().setGround( null );
-			mapView.post( () -> {
-				if ( !destroyed ) {
-					mapView.map().events.fire( Map.POSITION_EVENT, mapView.map().getMapPosition() );
-					mapView.map().updateMap( true );
-				}
-			} );
-		} );
 		mapView.map().updateMap( true );
 	}
 
