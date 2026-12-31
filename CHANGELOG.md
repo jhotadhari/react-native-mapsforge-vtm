@@ -32,6 +32,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **Elevation files in zips** — altitude and 3D terrain did not find a `.hgt`
+  file that was in a folder inside a zip.
 - **Holes in `LayerMBTilesBitmap`** — above the last zoom level of the file the
   layer could stay empty, in parts or completely, until the map was zoomed out
   and in. The file has to name that level in its metadata (`maxzoom`).

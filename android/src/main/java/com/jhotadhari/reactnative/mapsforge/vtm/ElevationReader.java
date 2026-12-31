@@ -55,9 +55,6 @@ import java.util.concurrent.TimeUnit;
  */
 public class ElevationReader {
 
-    /** Number of rows/columns in an SRTM3 tile (3 arc-second resolution). */
-    private static final int SRTM3_TILE_LENGTH = 1201;
-
     private static final String TAG = "ElevationReader";
 
     /**
@@ -368,11 +365,16 @@ public class ElevationReader {
 
     /**
      * Builds a lowercase-filename → DemFile index by scanning the DemFolder tree
-     * synchronously once.
+     * synchronously once. The name of a zip entry is its path inside the zip, so
+     * only the part after the last {@code /} counts. Other files are skipped.
      */
     private void indexFiles(DemFolder folder) {
         for (DemFile file : folder.files()) {
-            fileIndex.put(file.getName().toLowerCase(Locale.ROOT), file);
+            String name = file.getName();
+            name = name.substring(name.lastIndexOf('/') + 1).toLowerCase(Locale.ROOT);
+            if (name.endsWith(".hgt")) {
+                fileIndex.put(name, file);
+            }
         }
         for (DemFolder sub : folder.subs()) {
             indexFiles(sub);
