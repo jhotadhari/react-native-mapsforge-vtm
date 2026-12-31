@@ -23,8 +23,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
-- **Breaking for extensions: the bundled vtm is a fork** — upstream master at `8f26d718` with the branch
-  `feature/terrain` of [jhotadhari/vtm](https://github.com/jhotadhari/vtm).
+- **Breaking for extensions: the bundled vtm is a fork** — upstream master at
+  `8f26d718` with the branch `feature/terrain-next` of
+  [jhotadhari/vtm](https://github.com/jhotadhari/vtm).
   Extensions that shadow `RenderBuckets` have to update their copy: symbols have
   8 instead of 6 values per vertex. Compile against the bundled jars instead of
   published artifacts, see [extending](docs/advanced/extending.md).

@@ -17,6 +17,8 @@ Android offline vector map rendering for React Native, built on [mapsforge/vtm](
 - **[LayerPath](./components/layer-path.md)** — Shared-layer paths (bulk rendering, 50–1000+ paths)
 - **[LayerPathJts](./components/layer-path-jts.md)** — Dedicated paths (JTS features, guaranteed z-order, 1–30 paths)
 - **[LayerShape](./components/layer-shape.md)** — Geometric shapes (polygons, circles, rectangles, hexagons, points)
+- **[LayerScreenLine](./components/layer-screen-line.md)** — Lines between points of the screen and of the map
+- **[TerrainCursor](./components/terrain-cursor.md)** — React content that lies on the 3D terrain at the center of the map
 - **[LayerScalebar](./components/layer-scalebar.md)** — Map scale bar
 - **[LayerMarker](./components/layer-marker.md)** — Marker container with group-level defaults
 - **[Marker](./components/marker.md)** — Individual map marker

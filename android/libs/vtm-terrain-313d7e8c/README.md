@@ -1,15 +1,15 @@
 # Vendored vtm jars with 3D terrain and globe
 
 **Not a release, and not upstream.** These jars are built from the branch
-`feature/terrain` of the fork [jhotadhari/vtm](https://github.com/jhotadhari/vtm),
-which is upstream's `master` at `8f26d718` (after 0.31.0) plus 3D terrain and
-the globe, at exactly this commit:
+`feature/terrain-next` of the fork [jhotadhari/vtm](https://github.com/jhotadhari/vtm),
+which is upstream's `master` at `8f26d718` (after 0.31.0) plus 3D terrain, the
+globe and a few fixes, at exactly this commit:
 
 ```
 313d7e8cdfdd5f7ec04ed83408d5caa89805bb65
 ```
 
-The changes are offered to upstream in
+Terrain and globe, as they are on the branch `feature/terrain`, are offered to upstream in
 https://github.com/mapsforge/vtm/discussions/1039.
 
 **License:** vtm is under the LGPL v3 ([COPYING.LESSER](COPYING.LESSER),
