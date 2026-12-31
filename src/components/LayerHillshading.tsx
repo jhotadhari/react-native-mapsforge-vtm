@@ -41,6 +41,7 @@ export const shadingAlgorithmsOptionKeys: { [value: string]: string[] } = {
 	CLASY_ADAPTIVE: [
 		...clasyParamsKeys,
 		'isHqEnabled',
+		'isHqEnabled1ArcSec',
 		'qualityScale',
 	],
 	CLASY_STANDARD: clasyParamsKeys,
@@ -62,6 +63,7 @@ export const shadingAlgorithmOptionsDefaults: ShadingAlgorithmOptions = {
 	computingThreadsCount: -1,
 	isPreprocess: true,
 	isHqEnabled: true,
+	isHqEnabled1ArcSec: false,
 	qualityScale: 1,
 };
 

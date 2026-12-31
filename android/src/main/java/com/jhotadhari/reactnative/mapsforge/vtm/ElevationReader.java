@@ -6,8 +6,10 @@ import android.os.ParcelFileDescriptor;
 import android.util.Log;
 
 import org.mapsforge.map.android.hills.DemFileAndroidContent;
+import org.mapsforge.map.android.hills.DemFileZipEntryAndroidContent;
 import org.mapsforge.map.layer.hills.DemFile;
 import org.mapsforge.map.layer.hills.DemFileFS;
+import org.mapsforge.map.layer.hills.DemFileZipEntryFS;
 import org.mapsforge.map.layer.hills.DemFolder;
 
 import java.io.File;
@@ -54,9 +56,6 @@ import java.util.concurrent.TimeUnit;
  * by the byte budget.
  */
 public class ElevationReader {
-
-    /** Number of rows/columns in an SRTM3 tile (3 arc-second resolution). */
-    private static final int SRTM3_TILE_LENGTH = 1201;
 
     private static final String TAG = "ElevationReader";
 
@@ -368,15 +367,27 @@ public class ElevationReader {
 
     /**
      * Builds a lowercase-filename → DemFile index by scanning the DemFolder tree
-     * synchronously once.
+     * synchronously once. The name of a zip entry is its path inside the zip, so
+     * only the part after the last {@code /} counts. Other files are skipped.
+     * A tile that is there loose and in a zip is read from the loose file, which
+     * is faster.
      */
     private void indexFiles(DemFolder folder) {
         for (DemFile file : folder.files()) {
-            fileIndex.put(file.getName().toLowerCase(Locale.ROOT), file);
+            String name = file.getName();
+            name = name.substring(name.lastIndexOf('/') + 1).toLowerCase(Locale.ROOT);
+            if (name.endsWith(".hgt")
+                    && !(isZipEntry(file) && fileIndex.containsKey(name) && !isZipEntry(fileIndex.get(name)))) {
+                fileIndex.put(name, file);
+            }
         }
         for (DemFolder sub : folder.subs()) {
             indexFiles(sub);
         }
+    }
+
+    private static boolean isZipEntry(DemFile file) {
+        return file instanceof DemFileZipEntryFS || file instanceof DemFileZipEntryAndroidContent;
     }
 
     /** Computes the SRTM filename for the 1°×1° tile containing (lat, lng). */

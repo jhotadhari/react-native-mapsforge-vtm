@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- **`getMapFileInfo(mapFile)`** — the area and other header data of a `.map`
+  file, without creating a layer. See
+  [LayerMapsforge](docs/components/layer-mapsforge.md).
+- **`isHqEnabled1ArcSec`** — shading algorithm option that allows `isHqEnabled`
+  for elevation files with 1 arc second.
 - **3D terrain and globe** — `terrainEnabled`, `globeEnabled`,
   `heightMultiplier`, `terrainHgtDirPath` and `onTerrainLowMemory` on
   `MapContainer`. See [MapContainer](docs/components/map-container.md).
@@ -23,6 +28,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- **Hillshading with 1 arc second** — `AdaptiveClasyHillShading` no longer
+  doubles the resolution of such tiles by default, which takes a quarter of the
+  memory. 3 arc second tiles are unchanged. Shading that is already in the disk
+  cache stays as it was until the cache is cleared. See
+  [LayerHillshading](docs/components/layer-hillshading.md).
 - **Breaking for extensions: the bundled vtm is a fork** — upstream master at
   `8f26d718` with the branch `feature/terrain-next` of
   [jhotadhari/vtm](https://github.com/jhotadhari/vtm).
@@ -32,6 +42,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **Elevation files in zips** — altitude and 3D terrain did not find a `.hgt`
+  file that was in a folder inside a zip.
 - **Holes in `LayerMBTilesBitmap`** — above the last zoom level of the file the
   layer could stay empty, in parts or completely, until the map was zoomed out
   and in. The file has to name that level in its metadata (`maxzoom`).

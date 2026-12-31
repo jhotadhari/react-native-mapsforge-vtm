@@ -92,6 +92,22 @@ export interface LayerMapsforgeResponse extends ResponseBase {
 	mapDate?: string;
 }
 
+// What the header of a `.map` file tells, without creating a layer.
+export interface MapFileInfo {
+	bbox: Bbox;
+	center: Position;
+	createdBy?: string;
+	projectionName?: string;
+	comment?: string;
+	fileSize?: string;
+	fileVersion?: Int32;
+	mapDate?: string;
+}
+
+interface GetMapFileInfoParams {
+	mapFile: string;
+}
+
 export type LayerMapsforgeProps = {
 	mapFile?: `/${string}` | `content://${string}`;
 	renderTheme?:
@@ -157,6 +173,7 @@ export interface Spec extends TurboModule {
 	getRenderThemeOptions(
 		params: GetRenderThemeOptionsParams
 	): Promise<RenderStyleOption[]>;
+	getMapFileInfo(params: GetMapFileInfoParams): Promise<MapFileInfo>;
 }
 
 export default TurboModuleRegistry.getEnforcing<Spec>('LayerMapsforge');
