@@ -22,7 +22,16 @@ export type ShadingAlgorithmOptions = {
 	readingThreadsCount?: Int32;
 	computingThreadsCount?: Int32;
 	isPreprocess?: boolean;
+	/**
+	 * `AdaptiveClasyHillShading` only. Softer shading when zoomed in far, by
+	 * doubling the resolution of the elevation data. Default `true`.
+	 */
 	isHqEnabled?: boolean;
+	/**
+	 * `AdaptiveClasyHillShading` only. Allows `isHqEnabled` for tiles with 1
+	 * arc second too, which takes four times the memory. Default `false`.
+	 */
+	isHqEnabled1ArcSec?: boolean;
 	qualityScale?: Double;
 };
 
@@ -47,6 +56,7 @@ export interface ModuleParams {
 		computingThreadsCount?: Int32;
 		isPreprocess?: boolean;
 		isHqEnabled?: boolean;
+		isHqEnabled1ArcSec?: boolean;
 		qualityScale?: Double;
 	};
 	magnitude?: Int32;

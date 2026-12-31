@@ -14,6 +14,7 @@ import com.jhotadhari.reactnative.mapsforge.vtm.LayerZoomBoundsHelper;
 import com.jhotadhari.reactnative.mapsforge.vtm.NativeLayerHillshadingSpec;
 import com.jhotadhari.reactnative.mapsforge.vtm.Utils;
 import com.jhotadhari.reactnative.mapsforge.vtm.hillshading.HillshadingMemory;
+import com.jhotadhari.reactnative.mapsforge.vtm.hillshading.PerTileHqClasyHillShading;
 import com.jhotadhari.reactnative.mapsforge.vtm.hillshading.RecyclingHillshadingTileSource;
 
 import org.mapsforge.map.android.graphics.AndroidGraphicFactory;
@@ -216,7 +217,7 @@ public class LayerHillshading extends NativeLayerHillshadingSpec {
 		layerHelper.updateEnabledZoomMinMax( params, promise );
 	}
 
-	private static class ShadingAlgorithmResult {
+	static class ShadingAlgorithmResult {
 		final ShadingAlgorithm shadingAlgorithm;
 		final String dbname;
 		ShadingAlgorithmResult( ShadingAlgorithm shadingAlgorithm, String dbname ) {
@@ -225,7 +226,7 @@ public class LayerHillshading extends NativeLayerHillshadingSpec {
 		}
 	}
 
-	private static ShadingAlgorithmResult buildShadingAlgorithm( String shadingAlgorithmKey, ReadableMap options, int magnitude ) {
+	static ShadingAlgorithmResult buildShadingAlgorithm( String shadingAlgorithmKey, ReadableMap options, int magnitude ) {
 		String dbname = "hillshading_" + shadingAlgorithmKey + "_" + magnitude;
 		switch ( shadingAlgorithmKey ) {
 			case "StandardClasyHillShading": {
@@ -247,13 +248,18 @@ public class LayerHillshading extends NativeLayerHillshadingSpec {
 			case "AdaptiveClasyHillShading": {
 				AClasyHillShading.ClasyParams p = getClasyParams( options );
 				boolean isHqEnabled = null != options && Utils.rMapHasKey( options, "isHqEnabled" ) ? options.getBoolean( "isHqEnabled" ) : AdaptiveClasyHillShading.IsHqEnabledDefault;
+				boolean isHqEnabled1ArcSec = null != options && Utils.rMapHasKey( options, "isHqEnabled1ArcSec" ) && options.getBoolean( "isHqEnabled1ArcSec" );
 				double qualityScale = null != options && Utils.rMapHasKey( options, "qualityScale" ) ? options.getDouble( "qualityScale" ) : 1;
-				ShadingAlgorithm algorithm = new AdaptiveClasyHillShading( p, isHqEnabled ).setCustomQualityScale( qualityScale );
+				ShadingAlgorithm algorithm = new PerTileHqClasyHillShading( p, isHqEnabled, isHqEnabled1ArcSec ).setCustomQualityScale( qualityScale );
 				String algorithmDbname = dbname + "_" + String.join( "_",
 					clasyParamsToString( p ),
 					isHqEnabled ? "1" : "0",
 					slugifyNumber( qualityScale )
 				);
+				// Only when it changes the picture, so that existing caches keep their name.
+				if ( isHqEnabled && isHqEnabled1ArcSec ) {
+					algorithmDbname += "_hq1s";
+				}
 				return new ShadingAlgorithmResult( algorithm, algorithmDbname );
 			}
 			case "DiffuseLightShadingAlgorithm": {

@@ -53,6 +53,21 @@ HGT files follow the SRTM naming convention: `N52E013.hgt`. The layer scans
 You can get HGT files at 3 arc-second resolution from
 [viewfinderpanoramas.org](https://viewfinderpanoramas.org/dem3.html).
 
+Tiles with 3 arc seconds (1201 × 1201) and with 1 arc second (3601 × 3601) work,
+also mixed in one folder. They can be inside `.zip` files, also in folders inside
+the zip. Unpacked files are faster to read and take less memory.
+
+## 1 arc second and `isHqEnabled`
+
+With `AdaptiveClasyHillShading`, `isHqEnabled` (default `true`) softens the
+shading when zoomed in far, by doubling the resolution of the elevation data.
+For a tile with 1 arc second that is a bitmap of about 52 MB, so it is left out
+for such tiles. It is decided for each tile.
+
+`isHqEnabled1ArcSec: true` in `shadingAlgorithmOptions` doubles them too, at four
+times the memory. It has no effect with `isHqEnabled: false`. If you set
+`cacheDirChild` yourself, make this option part of the name.
+
 ## Memory
 
 `setHillshadingMemoryDefaults({ recycleEvictedBitmaps, hgtMemoryCacheMaxMb })`
