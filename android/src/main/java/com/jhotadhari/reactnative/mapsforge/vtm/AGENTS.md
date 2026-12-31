@@ -10,11 +10,16 @@ Under `android/src/main/java/com/jhotadhari/reactnative/mapsforge/vtm/`:
   etc.), each extending its codegen-generated `NativeXxxSpec` base class.
 - `views/` — `MapFragment` (the vtm `MapView` host), `MapsforgeVtmView`, `MapsforgeVtmViewManager`
   (implements the codegen-generated Fabric manager interface), `VtmAnchorView` + `VtmAnchorViewManager`
-  (the invisible anchor host component the committed-tree walk reads).
+  (the invisible anchor host component the committed-tree walk reads), `TerrainController` (3D terrain
+  and globe of one map: creates and removes vtm's `TerrainLayer`, for a globe without terrain only while
+  zoomed out, frees its textures while paused, watches the memory), `TerrainCursorView` +
+  `TerrainCursorViewManager` (draws its React children into a picture that the terrain shows at the center
+  of the map; shows them itself while there is no terrain).
 - `layer/` — custom vtm layer subclasses and shared-layer infrastructure: `PathLayer`, `VectorLayer`,
   `ItemizedLayer`, `GestureLayer` (vtm layer subclasses); `LayerManager` (base class for shared-layer
   managers — owns `ensureSharedLayer()`, entry lifecycle, gesture delegation); `PathLayerJtsWrapper`
-  (`LayerPathJts`-specific vtm `PathLayer` wrapper).
+  (`LayerPathJts`-specific vtm `PathLayer` wrapper); `ScreenLineRenderer` with `GroundLine` (its line
+  along the 3D ground).
 - `gnss/` — `GnssManager` (Android `LocationListener` wrapper; see below).
 - Top-level shared-layer managers (one per layer type using shared architecture):
   `PathLayerManager extends LayerManager<PathEntry>`, `MarkerLayerManager extends LayerManager<MarkerEntry>`,
@@ -22,7 +27,8 @@ Under `android/src/main/java/com/jhotadhari/reactnative/mapsforge/vtm/`:
   shared `VectorLayer`/`ItemizedLayer` instances, handles hit-testing, ZOMBIE diagnostics, and
   per-entry `scheduleUpdate()` coalescing.
 - Top-level helpers: `ElevationReader`/`Utils` (elevation lookups from `.hgt` DEM files), `LayerHelper`/
-  `LayerZoomBoundsHelper` (zoom-based layer visibility), `RenderThemeMenuLoader` (parses
+  `LayerZoomBoundsHelper` (zoom-based layer visibility), `ScreenHit` (hit tests by distance on the
+  screen, on a turned or tilted map, on terrain and globe), `RenderThemeMenuLoader` (parses
   `<stylemenu>` from render-theme XML for `useRenderStyleOptions`). `MapFragment` emits map events on
   every vtm frame with no rate limiting.
 - `android/strip-vtm-classes.gradle` — reusable Gradle script that strips shadowed vtm classes
@@ -39,7 +45,8 @@ Under `android/src/main/java/com/jhotadhari/reactnative/mapsforge/vtm/`:
   execution time, cleans stale `.class`/`.dex` build artifacts and the
   `runtime_library_classes_jar` directory from the core library's build tree before DEX merging.
   Applied via `apply from:` in the consuming app's `android/app/build.gradle`; extensions declare
-  `ext.shadowedClasses` in their own `build.gradle`.
+  `ext.shadowedClasses` in their own `build.gradle`, and with `ext.shadowedClassOrigins` the
+  fingerprints of the originals: the build fails when the bundled vtm has others.
 
 ## Threading model
 
@@ -48,12 +55,15 @@ All mutations to `mapView.map().layers()` (add, remove, reorder) flow through
 `layers()` mutation to `LayerStackController` (`removeAll`, `applyPlan` → `reorderMinimalMoves`,
 `removeLayerSync`).
 
-Two **sanctioned exceptions** bypass the queue:
+Three **sanctioned exceptions** bypass the queue:
 
 1. **`removeLayerSync()`** — used during teardown (`LayerManager.destroy()`), when the async
    flush may never run. UI-thread only.
 2. **`MapFragment`'s internal `GestureLayer`** — added/removed directly (it's a vtm-internal
    layer, not JS-managed).
+3. **The terrain layer of `TerrainController`** — added/removed directly on the UI thread. It changes how
+   all layers are drawn and has no place in their order. When removed it still goes through
+   `releaseLayer()` (`MapMutationQueue.releaseUnmanagedLayer()`).
 
 ```
  Native Modules Thread (TurboModule)          UI Thread (Main Looper)
@@ -77,8 +87,8 @@ Two **sanctioned exceptions** bypass the queue:
 ```
 
 **Key rules:**
-- `MapMutationQueue.flush()` (delegating to `LayerStackController`) is the only runtime place that
-  calls `layers().add/remove` and the batch-level `updateMap()`. Adds are **appended** (each new
+- Apart from these, `MapMutationQueue.flush()` (delegating to `LayerStackController`) is the only runtime
+  place that calls `layers().add/remove` and the batch-level `updateMap()`. Adds are **appended** (each new
   entry uses the `APPEND_PRIORITY` placeholder); their final position comes from the absolute plan
   (`LayerStackController.applyPlan`) applied in the same flush. `reorderLayers` uses
   `reorderMinimalMoves` (LIS); when the first element of the target order is not in the LIS it
@@ -178,6 +188,10 @@ Three executors/threads:
 | **Render thread** (vtm GL, 60fps) | `MapFragment.getResponseBase()` calls `getElevation(lng, lat, 100)` (100ms-debounced overload — never blocks on I/O). |
 | **`PRELOAD_EXECUTOR`** (single thread, shared by all readers) | Immediate `preload()` (map + pre-fault a `.hgt`), used by the JS `getAltitudeAtPosition` API (delay=0). |
 | **`DELAYED_PRELOAD_EXECUTOR`** (single-thread scheduled) | Debounced preloads from the render hot-path. |
+
+vtm's tile loader threads read the heights for 3D terrain with `getElevationBlocking()`, from a reader of
+their own (`TerrainController.Source`). It loads a missing tile right there, one at a time, so never call
+it on the UI, render or native-modules thread.
 
 **Debounced preload (single-slot):** `schedulePreload()` holds at most one pending delayed preload;
 a **different** tile cancels the prior, a **same** tile leaves the timer running.

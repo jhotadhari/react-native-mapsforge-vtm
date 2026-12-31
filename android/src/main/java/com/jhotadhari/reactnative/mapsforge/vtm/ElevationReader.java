@@ -100,6 +100,8 @@ public class ElevationReader {
      * reset the countdown.
      */
     private ScheduledFuture<?> pendingDelayedPreload;
+    /** One load at a time for {@link #getElevationBlocking}. */
+    private final Object blockingLoadLock = new Object();
     private String pendingDelayedPreloadFilename;
     private final Object pendingDelayedPreloadLock = new Object();
 
@@ -209,6 +211,42 @@ public class ElevationReader {
         }
     }
 
+    /**
+     * Returns the elevation in metres, not rounded, or NaN without data. Unlike
+     * {@link #getElevation} this waits until the tile is loaded, so it must only be called on
+     * worker threads.
+     */
+    public double getElevationBlocking(double lng, double lat) {
+        try {
+            String filename = tileFilename(lat, lng);
+            HgtGrid data = dataCache.get(filename);
+            if (data == null) {
+                DemFile file;
+                synchronized (fileIndex) {
+                    file = fileIndex.get(filename);
+                }
+                if (file == null) {
+                    return Double.NaN;
+                }
+                synchronized (blockingLoadLock) {
+                    data = dataCache.get(filename);
+                    if (data == null) {
+                        // Only a few points per map tile are read, not the whole file.
+                        data = loadGrid(file, false);
+                        if (data == null) {
+                            return Double.NaN;
+                        }
+                        dataCache.put(filename, data);
+                    }
+                }
+            }
+            return HgtInterpolator.interpolateExact(data, lat, lng);
+        } catch (Exception | OutOfMemoryError e) {
+            Log.w(TAG, "No elevation for " + lat + ", " + lng, e);
+            return Double.NaN;
+        }
+    }
+
     /** Releases cached tile data and clears the file index. */
     public void close() {
         // Cancel any pending delayed preload so a stale task doesn't fire
@@ -268,7 +306,7 @@ public class ElevationReader {
                 if (dataCache.get(filename) != null) {
                     return;
                 }
-                HgtGrid data = loadGrid(file);
+                HgtGrid data = loadGrid(file, true);
                 if (data != null) {
                     dataCache.put(filename, data);
                 }
@@ -376,10 +414,10 @@ public class ElevationReader {
      * Loads a tile: memory-mapped when the file is mappable, else one exact-size
      * read into a flat short[].
      */
-    private static HgtGrid loadGrid(DemFile file) throws IOException {
+    private static HgtGrid loadGrid(DemFile file, boolean prefault) throws IOException {
         HgtGrid mapped = null;
         try {
-            mapped = mapFile(file);
+            mapped = mapFile(file, prefault);
         } catch (IOException | RuntimeException | LinkageError e) {
             Log.d(TAG, "Mapping failed for " + file.getName() + ", using array fallback: " + e);
         }
@@ -403,12 +441,12 @@ public class ElevationReader {
      * providers handing out a seekable fd, e.g. external-storage documents)
      * read-only and pre-faults it. Returns {@code null} when not mappable.
      */
-    private static HgtGrid mapFile(DemFile file) throws IOException {
+    private static HgtGrid mapFile(DemFile file, boolean prefault) throws IOException {
         try {
             if (file instanceof DemFileFS && FS_FILE_FIELD != null) {
                 File f = (File) FS_FILE_FIELD.get(file);
                 try (FileInputStream fis = new FileInputStream(f)) {
-                    return mapChannel(fis.getChannel());
+                    return mapChannel(fis.getChannel(), prefault);
                 }
             }
             if (file instanceof DemFileAndroidContent
@@ -425,7 +463,7 @@ public class ElevationReader {
                     // Not closed on purpose: the stream does not own the fd (the pfd
                     // does), and closing its channel would close the fd twice.
                     FileInputStream fis = new FileInputStream(pfd.getFileDescriptor());
-                    return mapChannel(fis.getChannel());
+                    return mapChannel(fis.getChannel(), prefault);
                 }
             }
         } catch (ReflectiveOperationException e) {
@@ -434,14 +472,16 @@ public class ElevationReader {
         return null;
     }
 
-    private static HgtGrid mapChannel(FileChannel channel) throws IOException {
+    private static HgtGrid mapChannel(FileChannel channel, boolean prefault) throws IOException {
         long length = channel.size();
         if (length < 2 || length > Integer.MAX_VALUE) {
             return null;
         }
         // The mapping stays valid after the channel / fd are closed.
         MappedByteBuffer buf = channel.map(FileChannel.MapMode.READ_ONLY, 0, length);
-        buf.load(); // pre-fault so "cached" still means resident.
+        if (prefault) {
+            buf.load(); // pre-fault so "cached" still means resident.
+        }
         return new MappedHgtGrid(buf);
     }
 }

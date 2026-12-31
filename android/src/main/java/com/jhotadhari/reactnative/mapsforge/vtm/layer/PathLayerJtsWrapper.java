@@ -5,13 +5,13 @@ import androidx.annotation.Nullable;
 
 import com.facebook.react.bridge.Arguments;
 import com.facebook.react.bridge.WritableMap;
+import com.jhotadhari.reactnative.mapsforge.vtm.ScreenHit;
 import com.jhotadhari.reactnative.mapsforge.vtm.Utils;
 
 import org.locationtech.jts.geom.Coordinate;
 import org.locationtech.jts.geom.GeometryFactory;
 import org.locationtech.jts.geom.LineString;
 import org.locationtech.jts.geom.Point;
-import org.locationtech.jts.operation.distance.DistanceOp;
 import org.oscim.core.GeoPoint;
 import org.oscim.event.Gesture;
 import org.oscim.event.MotionEvent;
@@ -104,10 +104,7 @@ public class PathLayerJtsWrapper extends org.oscim.layers.vector.PathLayer {
 		}
 
 		// Convert screen-distance threshold to coordinate distance.
-		double coordDistance = Math.abs(
-			mMap.viewport().fromScreenPoint(x, y).getLongitude()
-				- mMap.viewport().fromScreenPoint(x + gestureScreenDistance, y).getLongitude()
-		);
+		double coordDistance = ScreenHit.toDegrees(mMap.viewport(), x, y, gestureScreenDistance);
 
 		// Build JTS LineString and test point for distance-based hit-test.
 		GeoPoint eventPoint = mMap.viewport().fromScreenPoint(x, y);
@@ -126,6 +123,10 @@ public class PathLayerJtsWrapper extends org.oscim.layers.vector.PathLayer {
 		if (distance > coordDistance) {
 			return false;
 		}
+		Coordinate nearest = ScreenHit.nearest(mMap.viewport(), lineString, point, x, y, gestureScreenDistance);
+		if (nearest == null) {
+			return false;
+		}
 
 		// Build hit-test result payload.
 		WritableMap payload = Arguments.createMap();
@@ -141,14 +142,11 @@ public class PathLayerJtsWrapper extends org.oscim.layers.vector.PathLayer {
 		));
 		payload.putDouble("distance", distance);
 
-		Coordinate[] nearestPoints = DistanceOp.nearestPoints(lineString, point);
-		if (nearestPoints.length >= 1) {
-			payload.putArray("nearestPoint", Utils.positionToWritableArray(
-				nearestPoints[0].x,
-				nearestPoints[0].y,
-				null
-			));
-		}
+		payload.putArray("nearestPoint", Utils.positionToWritableArray(
+			nearest.x,
+			nearest.y,
+			null
+		));
 
 		gestureCallback.onGesture(type, payload);
 		return true;

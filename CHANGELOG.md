@@ -7,6 +7,51 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- **3D terrain and globe** — `terrainEnabled`, `globeEnabled`,
+  `heightMultiplier`, `terrainHgtDirPath` and `onTerrainLowMemory` on
+  `MapContainer`. See [MapContainer](docs/components/map-container.md).
+- **`LayerScreenLine` on the ground** — with 3D terrain the line runs over
+  mountains and around the globe, and is faint where it is hidden.
+- **`TerrainCursor`** — lays any React content on the 3D terrain at the center
+  of the map. It follows the shape of the ground without lagging behind. See
+  [TerrainCursor](docs/components/terrain-cursor.md).
+- **`shadowedClassOrigins` for extensions** — `strip-vtm-classes.gradle` stops
+  the build when an extension replaces a vtm class with a copy of another
+  version, or doesn't say which version it copied.
+
+### Changed
+
+- **Breaking for extensions: the bundled vtm is a fork** — upstream master at
+  `8f26d718` with the branch `feature/terrain-next` of
+  [jhotadhari/vtm](https://github.com/jhotadhari/vtm).
+  Extensions that shadow `RenderBuckets` have to update their copy: symbols have
+  8 instead of 6 values per vertex. Compile against the bundled jars instead of
+  published artifacts, see [extending](docs/advanced/extending.md).
+
+### Fixed
+
+- **Holes in `LayerMBTilesBitmap`** — above the last zoom level of the file the
+  layer could stay empty, in parts or completely, until the map was zoomed out
+  and in. The file has to name that level in its metadata (`maxzoom`).
+- **`LayerScreenLine` after the GL context was lost** — its shader is created
+  again.
+- **`enabledZoomMin` and `enabledZoomMax` with several layers** — only the last
+  layer of a type followed them, the others kept the state they had.
+- **Battery: the compass stops in the background** — with a foreground service
+  it went on.
+- **Battery: labels of several vector maps** — with two or more `LayerMapsforge`
+  with labels the map was drawn again and again while nothing moved.
+- **Battery: a core that stayed busy** — when the map was not drawn, for example
+  in the background, an update of a layer could run in circles until the next
+  frame.
+- **Memory: layers outside of their enabled zoom levels** no longer load tiles.
+- **Taps on a turned or tilted map** — paths and shapes were searched with a
+  distance that shrank to almost nothing when the map was turned by 90°.
+- **`computeViewportBbox` / `useViewportBbox` on a tilted map** — the box was
+  too small in the distance, because perspective was left out.
+
 ## [0.11.0] - 2026-12-29
 
 ### Added

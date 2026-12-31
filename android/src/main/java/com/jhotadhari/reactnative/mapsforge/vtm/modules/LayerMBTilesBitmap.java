@@ -25,6 +25,7 @@ import org.oscim.backend.canvas.Color;
 import org.oscim.core.BoundingBox;
 import org.oscim.core.MapPosition;
 import org.oscim.layers.tile.bitmap.BitmapTileLayer;
+import org.oscim.map.Viewport;
 import org.oscim.tiling.ITileCache;
 
 import java.io.File;
@@ -96,10 +97,14 @@ public class LayerMBTilesBitmap extends NativeLayerMBTilesBitmapSpec {
 
 			// Define tile source. Alpha is handled live via BitmapTileLayer.setBitmapAlpha below,
 			// not baked into the tile source at decode time.
+			// With this constructor the source takes its zoom range from the file. Otherwise tiles
+			// above its last zoom level are requested, which don't exist: the map stays empty when
+			// it gets there without having drawn a lower level before.
 			MBTilesTileSource tileSource = new MBTilesBitmapTileSource(
 				file.getAbsolutePath(),
 				null,
-				null != transparentColor && transparentColor.startsWith( "#" ) ? Color.parseColor( transparentColor ) : null
+				null != transparentColor && transparentColor.startsWith( "#" ) ? Color.parseColor( transparentColor ) : null,
+				Viewport.MAX_ZOOM_LEVEL
 			);
 
 			// Cache MUST be set before the tile source is attached to a TileLayer.

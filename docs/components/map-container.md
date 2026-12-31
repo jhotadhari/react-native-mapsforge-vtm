@@ -41,6 +41,33 @@ Set initial tilt, bearing, or roll values, and constrain their ranges:
 | `bearing` / `minBearing` / `maxBearing` | `number` | `0` / `-360` / `360` | degrees clockwise from north |
 | `roll` / `minRoll` / `maxRoll` | `number` | `0` / `-30` / `30` | degrees of roll |
 
+### 3D terrain and globe
+
+| Prop | Type | Default | Description |
+|---|---|---|---|
+| `terrainEnabled` | `boolean` | `false` | Draws the ground with its heights. Everything that lies on the map (tiles, hillshading, paths, shapes) follows it; labels and markers stand on it and are hidden behind mountains. |
+| `globeEnabled` | `boolean` | `false` | Below about zoom 5 the map is a globe, with or without terrain. Needs a layer that has tiles there. |
+| `heightMultiplier` | `number` | `1` | With terrain: draws mountains this many times as high, 1 is true to scale. Use a positive number. Elevations that you query stay true. |
+| `terrainHgtDirPath` | `string \| null` | — | With terrain: folder with the `.hgt` files. Without it the ground is even. Independent of `hgtDirPath`. |
+| `onTerrainLowMemory` | `() => void` | — | The device runs low on memory while terrain or globe are shown. Switch them off, otherwise Android may stop the app. Checked every 5 seconds, sent once until the app is resumed or they are switched on again. |
+
+- The props don't tilt the map: use `tilt` or `useMap().easeTo({ tilt: 50 })`.
+- Terrain and globe together take about 100 MB of graphics memory after the
+  start, and up to about 400 MB more than without them after a long tour (Pixel 6
+  Pro, two vector maps and hillshading). The textures of the ground are freed
+  when the props are switched off, and while the app is paused.
+- Buildings are not drawn with terrain, nor on the globe.
+- A globe without terrain costs nothing while zoomed in: up from about zoom 7 the
+  map is drawn as without it.
+- Hit tests (`onTap` hits, `onPress` of layers) measure the distance on the
+  screen, and don't find what is hidden.
+- [Mercator math](../api/mercator-math.md) and the reanimated overlays don't
+  know heights nor the globe.
+- [`LayerScreenLine`](./layer-screen-line.md) runs along the ground, and is faint
+  where it is hidden.
+- [`TerrainCursor`](./terrain-cursor.md) lays a cursor on the ground at the
+  center of the map.
+
 ### Events
 
 Events are direct Fabric view props — your handler receives a

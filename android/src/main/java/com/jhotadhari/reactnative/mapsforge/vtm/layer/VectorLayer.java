@@ -5,9 +5,9 @@ import androidx.annotation.Nullable;
 
 import com.facebook.react.bridge.WritableMap;
 import com.facebook.react.bridge.WritableNativeMap;
+import com.jhotadhari.reactnative.mapsforge.vtm.ScreenHit;
 import com.jhotadhari.reactnative.mapsforge.vtm.Utils;
 
-import org.locationtech.jts.operation.distance.DistanceOp;
 import org.oscim.core.GeoPoint;
 import org.oscim.event.Gesture;
 import org.oscim.event.MotionEvent;
@@ -159,6 +159,10 @@ public class VectorLayer extends org.oscim.layers.vector.VectorLayer {
 			// For a simple LineDrawable (2-point segment), this is O(1) with
 			// zero allocation.
 			if ( drawable.getGeometry().distance( point ) <= distance ) {
+				org.locationtech.jts.geom.Coordinate nearest = ScreenHit.nearest( mMap.viewport(), drawable.getGeometry(), point, x, y, mGestureScreenDistance );
+				if ( null == nearest ) {
+					continue;
+				}
 				WritableMap params = new WritableNativeMap();
 				params.putString( "uuid", mUuidResolver != null
 						? mUuidResolver.resolveUuid( drawable )
@@ -166,10 +170,9 @@ public class VectorLayer extends org.oscim.layers.vector.VectorLayer {
 				// Distance
 				params.putDouble( "distance", drawable.getGeometry().distance( point ) );
 				// Nearest point
-				org.locationtech.jts.geom.Coordinate[] nearestPoints = DistanceOp.nearestPoints( drawable.getGeometry(), point);
 				params.putArray( "nearestPoint", Utils.positionToWritableArray(
-					nearestPoints[0].x,
-					nearestPoints[0].y,
+					nearest.x,
+					nearest.y,
 					null
 				) );
 				return params;
@@ -179,9 +182,6 @@ public class VectorLayer extends org.oscim.layers.vector.VectorLayer {
 	}
 
 	private float getCoordinateDistanceFromScreenDistance( float x, float y, float screenDistance ) {
-		return (float) Math.abs(
-			mMap.viewport().fromScreenPoint( x, y ).getLongitude()
-				- mMap.viewport().fromScreenPoint( x + screenDistance, y ).getLongitude()
-		);
+		return ScreenHit.toDegrees( mMap.viewport(), x, y, screenDistance );
 	}
 }

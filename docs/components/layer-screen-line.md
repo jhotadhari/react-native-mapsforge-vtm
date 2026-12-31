@@ -64,6 +64,9 @@ screen-anchored end tracking the viewport exactly.
 - The geometry is clamped to the engine's fixed-point coordinate range
   (`TileClipper`), so far-away geographic endpoints render correctly
   (clipped at the range edge) instead of overflowing.
+- With [3D terrain](./map-container.md) the line runs along the ground, over
+  mountains and around the globe. What is behind a mountain or the horizon is
+  faint. A point at `['50%', '50%']` is the ground at the center of the map.
 - Idle maps render no frames → no per-frame work.
 - Point count is validated natively (≥ 2; anchor indices must match the
   provided geo coordinates, mirroring `LayerPath`'s `screenPoints`

@@ -22,6 +22,7 @@ import pathJts from './path-jts';
 import reanimatedOverlay from './reanimated-overlay';
 import sharedLayerGrouping from './shared-layer-grouping';
 import tapEvents from './tap-events';
+import terrain from './terrain';
 import trigger from './trigger';
 import viewportBbox from './viewport-bbox';
 import viewportOrientation from './viewport-orientation';
@@ -51,6 +52,7 @@ export {
 	reanimatedOverlay,
 	sharedLayerGrouping,
 	tapEvents,
+	terrain,
 	trigger,
 	viewportBbox,
 	viewportOrientation,

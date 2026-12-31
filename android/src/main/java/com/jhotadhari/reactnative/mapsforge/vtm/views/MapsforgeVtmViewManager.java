@@ -208,6 +208,44 @@ public class MapsforgeVtmViewManager extends SimpleViewManager<MapsforgeVtmView>
 		}
 	}
 
+	@ReactProp( name = "terrainEnabled" )
+	@Override
+	public void setTerrainEnabled( MapsforgeVtmView view, boolean value ) {
+		if ( view != null ) {
+			view.setTerrainEnabled( value );
+		}
+	}
+
+	@ReactProp( name = "globeEnabled" )
+	@Override
+	public void setGlobeEnabled( MapsforgeVtmView view, boolean value ) {
+		if ( view != null ) {
+			view.setGlobeEnabled( value );
+		}
+	}
+
+	@ReactProp( name = "heightMultiplier" )
+	@Override
+	public void setHeightMultiplier( MapsforgeVtmView view, double value ) {
+		if ( view != null ) {
+			view.setHeightMultiplier( value );
+		}
+	}
+
+	@ReactProp( name = "terrainHgtDirPath" )
+	@Override
+	public void setTerrainHgtDirPath( MapsforgeVtmView view, @Nullable String value ) {
+		if ( view != null ) {
+			view.setTerrainHgtDirPath( value );
+		}
+	}
+
+	@Override
+	protected void onAfterUpdateTransaction( @NonNull MapsforgeVtmView view ) {
+		super.onAfterUpdateTransaction( view );
+		view.onPropsUpdated();
+	}
+
 	/**
 	 * Called when React Native permanently removes this native view
 	 * (e.g. MapContainer is unmounted).  Tear down the MapFragment

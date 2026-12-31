@@ -363,6 +363,14 @@ public class MapMutationQueue {
 	}
 
 	/**
+	 * Releases a tile layer that was never registered here, after it was taken off the map.
+	 * UI-thread only.
+	 */
+	public void releaseUnmanagedLayer(Layer layer) {
+		controller.releaseLayer(layer);
+	}
+
+	/**
 	 * Returns the map of all JS-managed layers currently on this map (uuid → Layer).
 	 * Used by {@code LayerHelper.getLayer} / {@code getLayers} for uuid-based lookups
 	 * and by {@code MapContainer.reorderLayers} for order resolution.

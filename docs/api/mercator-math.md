@@ -14,6 +14,9 @@ import {
 } from 'react-native-mapsforge-vtm';
 ```
 
+> These functions calculate for a flat map. With `terrainEnabled` the results
+> are off by the height of the ground, and on the globe they are wrong.
+
 ## Core projection
 
 ### `clampLat(lat: number): number`
@@ -97,7 +100,8 @@ Projects the four screen corners to lat/lng and takes the min/max extent.
 
 With bearing/tilt, the true visible area is a rotated trapezoid, so the
 returned AABB is larger than the true visible footprint — safe for spatial
-culling (may include a few extra off-screen items, but never misses one).
+culling (may include a few extra off-screen items, but never misses one of a
+flat map).
 
 ```tsx
 const bbox = computeViewportBbox(

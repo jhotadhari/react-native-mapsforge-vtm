@@ -514,17 +514,16 @@ public abstract class LayerManager<TEntry> {
 		float queryRadiusPx = HIT_TEST_QUERY_RADIUS_DP * density;
 		GeoPoint eventPoint = mapView.map().viewport().fromScreenPoint(x, y);
 
-		// Screen-space query radius in coordinate space.
-		GeoPoint cornerA = mapView.map().viewport().fromScreenPoint(
-			x - queryRadiusPx, y + queryRadiusPx);
-		GeoPoint cornerB = mapView.map().viewport().fromScreenPoint(
-			x + queryRadiusPx, y - queryRadiusPx);
-		Envelope queryEnvelope = new Envelope(
-			Math.min(cornerA.getLongitude(), cornerB.getLongitude()),
-			Math.max(cornerA.getLongitude(), cornerB.getLongitude()),
-			Math.min(cornerA.getLatitude(), cornerB.getLatitude()),
-			Math.max(cornerA.getLatitude(), cornerB.getLatitude())
-		);
+		// Screen-space query radius in coordinate space. All corners and the
+		// sides: the map can be turned, tilted, and lie on a mountain.
+		Envelope queryEnvelope = new Envelope();
+		for (int dy = -1; dy <= 1; dy++) {
+			for (int dx = -1; dx <= 1; dx++) {
+				GeoPoint p = mapView.map().viewport().fromScreenPoint(
+					x + dx * queryRadiusPx, y + dy * queryRadiusPx);
+				queryEnvelope.expandToInclude(p.getLongitude(), p.getLatitude());
+			}
+		}
 
 		STRtree index = getOrBuildHitTestIndex();
 		@SuppressWarnings("unchecked")
