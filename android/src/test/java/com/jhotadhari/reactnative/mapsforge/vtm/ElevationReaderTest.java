@@ -26,6 +26,7 @@ import org.mapsforge.map.layer.hills.DemFolder;
 import org.mapsforge.map.layer.hills.DemFolderFS;
 import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
+import org.robolectric.annotation.Config;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.Shadows;
 
@@ -41,6 +42,7 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
 @RunWith( RobolectricTestRunner.class )
+@Config( sdk = 33 )
 public class ElevationReaderTest {
 
 	@Rule
