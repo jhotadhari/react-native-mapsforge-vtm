@@ -1,20 +1,25 @@
 package com.jhotadhari.reactnative.mapsforge.vtm.views;
 
+import android.app.Activity;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.view.View;
+import android.widget.FrameLayout;
 
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
+import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
 import org.robolectric.annotation.GraphicsMode;
 import org.robolectric.shadows.ShadowLooper;
+
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
@@ -33,14 +38,23 @@ public class TerrainCursorViewTest {
 	private final Context context = RuntimeEnvironment.getApplication();
 	private final TerrainCursorView cursor = new TerrainCursorView( context );
 	private final View child = new View( context );
+	private FrameLayout parent;
 
 	@Before
-	public void layOut() {
+	public void showInAWindow() {
 		child.setBackgroundColor( Color.RED );
 		cursor.addView( child );
-		cursor.layout( 0, 0, SIZE, SIZE );
 		child.layout( 0, 0, SIZE, SIZE );
-		ShadowLooper.idleMainLooper();
+		Activity activity = Robolectric.buildActivity( Activity.class ).setup().get();
+		parent = new FrameLayout( activity );
+		parent.addView( cursor, SIZE, SIZE );
+		activity.setContentView( parent );
+		waitForFrames();
+	}
+
+	/** The picture is taken with the next frame. */
+	private static void waitForFrames() {
+		ShadowLooper.idleMainLooper( 100, TimeUnit.MILLISECONDS );
 	}
 
 	@After
@@ -50,7 +64,7 @@ public class TerrainCursorViewTest {
 
 	private int drawnOnScreen() {
 		Bitmap screen = Bitmap.createBitmap( SIZE, SIZE, Bitmap.Config.ARGB_8888 );
-		cursor.draw( new Canvas( screen ) );
+		parent.draw( new Canvas( screen ) );
 		return screen.getPixel( SIZE / 2, SIZE / 2 );
 	}
 
@@ -66,8 +80,7 @@ public class TerrainCursorViewTest {
 	public void takesANewPictureWhenAChildHasChanged() {
 		Bitmap last = cursor.getPicture();
 		child.setBackgroundColor( Color.BLUE );
-		cursor.onDescendantInvalidated( child, child );
-		ShadowLooper.idleMainLooper();
+		waitForFrames();
 		assertNotSame( last, cursor.getPicture() );
 		assertEquals( Color.BLUE, cursor.getPicture().getPixel( SIZE / 2, SIZE / 2 ) );
 	}
@@ -79,6 +92,22 @@ public class TerrainCursorViewTest {
 		assertEquals( Color.TRANSPARENT, drawnOnScreen() );
 		cursor.setShownByMap( false );
 		assertEquals( Color.RED, drawnOnScreen() );
+	}
+
+	/** For example when an image is loaded after the map has taken over. */
+	@Test
+	public void takesPicturesAlsoWhileTheMapShowsIt() {
+		cursor.setShownByMap( true );
+		child.setBackgroundColor( Color.BLUE );
+		waitForFrames();
+		assertEquals( Color.BLUE, cursor.getPicture().getPixel( SIZE / 2, SIZE / 2 ) );
+	}
+
+	/** Android can skip drawing it again, see {@link TerrainCursorView#setShownByMap}. */
+	@Test
+	public void isHiddenWithoutBeingDrawnAgain() {
+		cursor.setShownByMap( true );
+		assertEquals( 0, cursor.getAlpha(), 0 );
 	}
 
 	@Test

@@ -27,7 +27,6 @@ public class TerrainCursorView extends ViewGroup {
 	private int mapHandle;
 	@Nullable
 	private Bitmap picture;
-	private boolean shownByMap;
 	private boolean updateScheduled;
 	private final Runnable updateRunnable = this::updatePicture;
 
@@ -71,11 +70,14 @@ public class TerrainCursorView extends ViewGroup {
 		return picture;
 	}
 
+	/**
+	 * Hides the children by their alpha, which works without drawing this view again. Leaving them out
+	 * in {@link #dispatchDraw} would need that, and Android can skip it: when something draws the screen
+	 * into a bitmap in between, for example to blur it, a parent that is a hardware texture counts as
+	 * up to date.
+	 */
 	void setShownByMap( boolean shownByMap ) {
-		if ( shownByMap != this.shownByMap ) {
-			this.shownByMap = shownByMap;
-			invalidate();
-		}
+		setAlpha( shownByMap ? 0 : 1 );
 	}
 
 	void destroy() {
@@ -130,17 +132,10 @@ public class TerrainCursorView extends ViewGroup {
 		picture = null;
 		if ( getWidth() > 0 && getHeight() > 0 && getChildCount() > 0 ) {
 			picture = Bitmap.createBitmap( getWidth(), getHeight(), Bitmap.Config.ARGB_8888 );
-			super.dispatchDraw( new Canvas( picture ) );
+			dispatchDraw( new Canvas( picture ) );
 		}
 		if ( mapHandle != 0 ) {
 			notifyMap( mapHandle );
-		}
-	}
-
-	@Override
-	protected void dispatchDraw( @NonNull Canvas canvas ) {
-		if ( !shownByMap ) {
-			super.dispatchDraw( canvas );
 		}
 	}
 }
