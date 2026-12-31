@@ -1,10 +1,12 @@
 package com.jhotadhari.reactnative.mapsforge.vtm.modules;
 
 import android.net.Uri;
+import android.util.Log;
 
 import androidx.annotation.NonNull;
 import androidx.documentfile.provider.DocumentFile;
 
+import com.facebook.react.bridge.Arguments;
 import com.facebook.react.bridge.Promise;
 import com.facebook.react.bridge.ReactApplicationContext;
 import com.facebook.react.bridge.ReadableArray;
@@ -36,11 +38,13 @@ import org.oscim.theme.XmlRenderThemeStyleLayer;
 import org.oscim.theme.XmlRenderThemeStyleMenu;
 import org.oscim.theme.XmlThemeResourceProvider;
 import org.oscim.theme.internal.VtmThemes;
+import org.oscim.tiling.TileSource;
 import org.oscim.tiling.source.mapfile.MapFileTileSource;
 import org.oscim.tiling.source.mapfile.MapInfo;
 
 import java.io.File;
 import java.io.FileInputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.util.HashMap;
 import java.util.Map;
@@ -147,6 +151,34 @@ public class LayerMapsforge extends NativeLayerMapsforgeSpec {
 		} catch ( Exception e ) {
 			e.printStackTrace();
 			Utils.promiseReject( promise, e.getMessage() );
+		}
+	}
+
+	@Override
+	public void getMapFileInfo( ReadableMap params, Promise promise ) {
+		MapFileTileSource tileSource = null;
+		try {
+			if ( ! Utils.rMapHasKey( params, "mapFile" ) ) {
+				Utils.promiseReject( promise, "Undefined mapFile" ); return;
+			}
+			tileSource = buildTileSource( params.getString( "mapFile" ), promise );
+			if ( null == tileSource ) {
+				return; // buildTileSource already rejected with a specific message.
+			}
+			TileSource.OpenResult result = tileSource.open();
+			if ( ! result.isSuccess() ) {
+				Utils.promiseReject( promise, "Unable to read mapFile: " + result.getErrorMessage() ); return;
+			}
+			WritableMap responseParams = Arguments.createMap();
+			addTileSourceToResponse( responseParams, tileSource );
+			promise.resolve( responseParams );
+		} catch ( Exception e ) {
+			Utils.promiseReject( promise, "Unable to read mapFile: " + e.getMessage() );
+		} finally {
+			// Also closes the input stream.
+			if ( null != tileSource ) {
+				tileSource.close();
+			}
 		}
 	}
 
@@ -319,6 +351,13 @@ public class LayerMapsforge extends NativeLayerMapsforgeSpec {
 			Utils.promiseReject( promise, "Unable to open mapFile: " + e.getMessage() ); return null;
 		}
 		if ( ! ( is instanceof FileInputStream ) ) {
+			try {
+				if ( null != is ) {
+					is.close();
+				}
+			} catch ( IOException e ) {
+				Log.w( NAME, "Unable to close mapFile", e );
+			}
 			Utils.promiseReject( promise, "Unable to open mapFile as a FileInputStream" ); return null;
 		}
 		MapFileTileSource tileSource = new MapFileTileSource();
@@ -333,14 +372,14 @@ public class LayerMapsforge extends NativeLayerMapsforgeSpec {
 		}
 		BoundingBox boundingBox = mapInfo.boundingBox;
 		// [ west, south, east, north ], mirroring geojson's `bbox` member.
-		WritableArray bboxParams = new WritableNativeArray();
+		WritableArray bboxParams = Arguments.createArray();
 		bboxParams.pushDouble( boundingBox.getMinLongitude() );
 		bboxParams.pushDouble( boundingBox.getMinLatitude() );
 		bboxParams.pushDouble( boundingBox.getMaxLongitude() );
 		bboxParams.pushDouble( boundingBox.getMaxLatitude() );
 		responseParams.putArray( "bbox", bboxParams );
 		// [ lng, lat ], mirroring geojson's `Position`.
-		WritableArray centerParams = new WritableNativeArray();
+		WritableArray centerParams = Arguments.createArray();
 		centerParams.pushDouble( mapInfo.mapCenter.getLongitude() );
 		centerParams.pushDouble( mapInfo.mapCenter.getLatitude() );
 		responseParams.putArray( "center", centerParams );

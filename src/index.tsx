@@ -101,8 +101,10 @@ import type {
 	RenderStyleOption,
 	LayerMapsforgeResponse,
 	LayerMapsforgeProps,
+	MapFileInfo,
 } from './NativeModules/NativeLayerMapsforge';
 
+import { getMapFileInfo } from './getMapFileInfo';
 import useRenderStyleOptions from './compose/useRenderStyleOptions';
 import useMap from './compose/useMap';
 import type {
@@ -287,6 +289,10 @@ export {
 	type RenderStyleOption,
 	type LayerMapsforgeResponse,
 	type LayerMapsforgeProps,
+
+	// Header data of a .map file, without a layer.
+	getMapFileInfo,
+	type MapFileInfo,
 
 	// useMap, createMapHandle, and MapHandleRegistry.
 	useMap,

@@ -64,6 +64,23 @@ type LayerMapsforgeResponse = {
 };
 ```
 
+## Header of a map file
+
+`getMapFileInfo(mapFile)` reads the header of a `.map` file without a map view or
+layer, for example to know which area it covers:
+
+```tsx
+import { getMapFileInfo } from 'react-native-mapsforge-vtm';
+
+const { bbox } = await getMapFileInfo('/storage/emulated/0/maps/berlin.map');
+// [west, south, east, north]
+```
+
+It takes an absolute path or a `content://` URI and resolves with a
+`MapFileInfo`: the fields of `LayerMapsforgeResponse` without `uuid`, with `bbox`
+and `center` always set. It rejects with `userInfo.errorMsg` when the file can't
+be read or is not a map file.
+
 ## Finding render styles
 
 Use `useRenderStyleOptions(renderTheme)` to read available styles and

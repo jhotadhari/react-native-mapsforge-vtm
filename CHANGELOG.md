@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- **`getMapFileInfo(mapFile)`** — the area and other header data of a `.map`
+  file, without creating a layer. See
+  [LayerMapsforge](docs/components/layer-mapsforge.md).
 - **3D terrain and globe** — `terrainEnabled`, `globeEnabled`,
   `heightMultiplier`, `terrainHgtDirPath` and `onTerrainLowMemory` on
   `MapContainer`. See [MapContainer](docs/components/map-container.md).
