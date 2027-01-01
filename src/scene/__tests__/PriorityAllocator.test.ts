@@ -16,7 +16,114 @@ const assign = (
 	return computation.changed;
 };
 
+/**
+ * Straightforward version that searches both neighbours of each new entry:
+ * quadratic, but obviously right.
+ */
+const computeBySearching = (
+	prev: Map<string, number>,
+	uids: string[]
+): Map<string, number> => {
+	const renumbered = new Map(
+		uids.map((uid, i): [string, number] => [uid, i * 1000])
+	);
+	const kept = uids.filter((uid) => prev.has(uid));
+	for (let i = 1; i < kept.length; i++) {
+		if (prev.get(kept[i]!)! <= prev.get(kept[i - 1]!)!) {
+			return renumbered;
+		}
+	}
+	const next = new Map(
+		kept.map((uid): [string, number] => [uid, prev.get(uid)!])
+	);
+	for (let i = 0; i < uids.length; i++) {
+		if (next.has(uids[i]!)) {
+			continue;
+		}
+		const below = uids.slice(0, i).filter((uid) => next.has(uid));
+		const above = uids.slice(i + 1).find((uid) => next.has(uid));
+		const lower = below.length
+			? next.get(below[below.length - 1]!)
+			: undefined;
+		const upper = above !== undefined ? next.get(above) : undefined;
+		let p = 0;
+		if (lower !== undefined && upper !== undefined) {
+			if (upper - lower <= 1) {
+				return renumbered;
+			}
+			p = Math.floor((lower + upper) / 2);
+		} else if (upper !== undefined) {
+			p = upper - 1000;
+		} else if (lower !== undefined) {
+			p = lower + 1000;
+		}
+		next.set(uids[i]!, p);
+	}
+	return next;
+};
+
 describe('PriorityAllocator', () => {
+	test('same result as searching the neighbours of each entry', () => {
+		// Small deterministic generator, so a failure can be repeated.
+		let seed = 1;
+		const random = (max: number) => {
+			seed = (seed * 48271) % 2147483647;
+			return seed % max;
+		};
+		const allocator = new PriorityAllocator();
+		let prev = new Map<string, number>();
+		let uids: string[] = [];
+		let uidCounter = 0;
+		for (let round = 0; round < 500; round++) {
+			uids = uids.filter(() => random(10) > 1);
+			for (let block = random(4); block > 0; block--) {
+				const added = Array.from(
+					{ length: random(8) },
+					() => `e${uidCounter++}`
+				);
+				uids.splice(random(uids.length + 1), 0, ...added);
+			}
+			if (uids.length > 1 && random(20) === 0) {
+				uids.push(uids.shift()!);
+			}
+
+			const expected = computeBySearching(prev, uids);
+			const { next, changed } = allocator.computeFor('frag', uids);
+			const byUid = (map: Map<string, number>) => Object.fromEntries(map);
+			expect(byUid(next)).toEqual(byUid(expected));
+			expect(byUid(changed)).toEqual(
+				byUid(
+					new Map(
+						[...expected].filter(([uid, p]) => prev.get(uid) !== p)
+					)
+				)
+			);
+
+			allocator.commitFor('frag', next);
+			prev = next;
+		}
+	});
+
+	test('many new entries are assigned in linear time', () => {
+		const count = 5000;
+		let reads = 0;
+		const uids = new Proxy(
+			Array.from({ length: count }, (_, i) => `l${i}`),
+			{
+				get: (target, key, receiver) => {
+					if (typeof key === 'string' && /^\d+$/.test(key)) {
+						reads++;
+					}
+					return Reflect.get(target, key, receiver);
+				},
+			}
+		);
+		const { next } = new PriorityAllocator().computeFor('frag', uids);
+		expect(next.size).toBe(count);
+		expect(next.get(`l${count - 1}`)).toBe((count - 1) * 1000);
+		expect(reads).toBeLessThan(count * 10);
+	});
+
 	test('initial assignment spaces entries by STEP', () => {
 		const allocator = new PriorityAllocator();
 		const changed = assign(allocator, 'frag', [

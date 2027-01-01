@@ -5,6 +5,7 @@ import androidx.annotation.Nullable;
 
 import org.locationtech.jts.geom.Coordinate;
 import org.locationtech.jts.geom.Geometry;
+import org.locationtech.jts.geom.LineString;
 import org.locationtech.jts.geom.util.AffineTransformation;
 import org.locationtech.jts.operation.distance.DistanceOp;
 import org.oscim.core.GeoPoint;
@@ -88,7 +89,37 @@ public final class ScreenHit {
 				// Seen edge-on, inDegrees has to do.
 			}
 		}
-		return isNear( viewport, inDegrees.x, inDegrees.y, x, y, distance ) ? inDegrees : null;
+		if ( isNear( viewport, inDegrees.x, inDegrees.y, x, y, distance ) ) {
+			return inDegrees;
+		}
+		return geometry instanceof LineString && geometry.getNumPoints() > 2
+			? nearestOfSegments( viewport, (LineString) geometry, point, x, y, distance )
+			: null;
+	}
+
+	/**
+	 * The closest point of a line can be hidden behind a mountain while another
+	 * part of the line, also close, is not.
+	 *
+	 * @return on the first segment that is near and not hidden
+	 */
+	@Nullable
+	private static Coordinate nearestOfSegments(
+		@NonNull Viewport viewport, @NonNull LineString line,
+		@NonNull org.locationtech.jts.geom.Point point, float x, float y, float distance
+	) {
+		float radius = toDegrees( viewport, x, y, distance );
+		for ( int i = 1; i < line.getNumPoints(); i++ ) {
+			LineString segment = line.getFactory().createLineString( new Coordinate[]{
+				line.getCoordinateN( i - 1 ), line.getCoordinateN( i ) } );
+			if ( segment.isWithinDistance( point, radius ) ) {
+				Coordinate nearest = nearest( viewport, segment, point, x, y, distance );
+				if ( nearest != null ) {
+					return nearest;
+				}
+			}
+		}
+		return null;
 	}
 
 	/**

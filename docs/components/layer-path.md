@@ -9,7 +9,7 @@ excellent performance for large path counts (50–1000+).
 | Aspect | LayerPath | LayerPathJts |
 |---|---|---|
 | Native backend | Shared `VectorLayer` | Dedicated `PathLayer` per component |
-| Performance at scale | Excellent (1 GPU draw call) | Worse (1 native layer per path) |
+| Performance at scale | Excellent (1 GPU draw call per run of equal paints) | Worse (1 native layer per path) |
 | Render ordering | Should work correctly, sometimes doesn't | Correct |
 | Great-circle arcs | Not supported | `addGreatCircle` |
 | Douglas-Peucker | External `simplify` library | Built-in via `Style.generalization` |
@@ -27,7 +27,7 @@ excellent performance for large path counts (50–1000+).
 | `onDoubleTap` | `(e: PathTriggerEvent) => void` | — | Double-tap on this path's geometry |
 | `onCreate` | `(response: LayerPathResponse) => void` | — | Fires after the native drawable is created |
 | `onRemove` | `(response: ResponseBase) => void` | — | Fires after the native drawable is removed |
-| `onChange` | `(response: LayerPathResponse) => void` | — | Fires when a prop change triggers recreation |
+| `onChange` | `(response: LayerPathResponse) => void` | — | Fires after the line was updated because `coordinates`, `paint` or `responseInclude` changed, and when it was created again. Not after the first create, see `onCreate` |
 | `onError` | `(err: ErrorBase) => void` | — | Fires on native errors |
 
 ## Screen-anchored points
@@ -53,8 +53,8 @@ Notes:
   bridge.
 - Anchored points keep their JSX order — `coordinates={[[lng, lat], ['50%', '50%']]}`
   draws from the geographic point to the viewport center.
-- Anchored entries are excluded from the append-only fast path (their stored
-  coordinates mutate per frame) and get a world-envelope hit-test index.
+- Anchored entries are always drawn completely again when they are updated (their
+  stored coordinates mutate per frame) and get a world-envelope hit-test index.
 - The per-frame updater binds only while anchored entries exist; maps without
   anchored geometry pay nothing.
 
@@ -64,6 +64,26 @@ Notes:
 	paint={{ strokeColor: '#000000', strokeWidth: 2, fixed: true }}
 />
 ```
+
+## Updates
+
+`LayerPath` is memoized and only sends an update when it gets another
+`coordinates` array, or when the content of `paint` or `responseInclude`
+changed. Keep the same array for a line that didn't change. An array that is
+changed in place is not noticed, pass a new one.
+
+Appending points to a plain line (e.g. a track recording) only draws its end
+again. Lines with `stipple` or `textureFilePath` are drawn completely again.
+
+## How a line is drawn
+
+- A plain line is drawn in pieces of up to 100 points. Corners within a piece
+  are mitered or beveled, `cap` applies to the ends of the pieces.
+- A line with `stipple` or `textureFilePath` is one piece, so that the pattern
+  doesn't start again.
+- A line with screen-anchored points is drawn segment by segment.
+- Lines that follow each other in the order and have the same `paint` share a
+  draw call.
 
 ## PathPaint
 

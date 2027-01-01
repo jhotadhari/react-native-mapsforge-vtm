@@ -8,6 +8,9 @@ import com.facebook.react.bridge.WritableNativeMap;
 import com.jhotadhari.reactnative.mapsforge.vtm.ScreenHit;
 import com.jhotadhari.reactnative.mapsforge.vtm.Utils;
 
+import org.locationtech.jts.geom.CoordinateSequence;
+import org.locationtech.jts.geom.Geometry;
+import org.locationtech.jts.geom.LineString;
 import org.oscim.core.GeoPoint;
 import org.oscim.event.Gesture;
 import org.oscim.event.MotionEvent;
@@ -152,13 +155,10 @@ public class VectorLayer extends org.oscim.layers.vector.VectorLayer {
 		org.locationtech.jts.geom.Point point = new GeomBuilder().point( geoPoint.getLongitude(), geoPoint.getLatitude() ).toPoint();
 		float distance = getCoordinateDistanceFromScreenDistance( x, y, mGestureScreenDistance );
 		for ( Drawable drawable : tmpDrawables ) {
-			// Use distance() instead of buffer(d).contains() — mathematically
-			// equivalent for a point-vs-segment hit-test (both answer "is the
-			// point within distance d of the line?"), but distance() computes
-			// inline without allocating a JTS buffered polygon per drawable.
-			// For a simple LineDrawable (2-point segment), this is O(1) with
-			// zero allocation.
-			if ( drawable.getGeometry().distance( point ) <= distance ) {
+			// Instead of buffer(d).contains(), which allocates a buffered polygon
+			// per drawable. Compares the envelopes first, so lines that are far
+			// away are cheap however many points they have.
+			if ( drawable.getGeometry().isWithinDistance( point, distance ) ) {
 				org.locationtech.jts.geom.Coordinate nearest = ScreenHit.nearest( mMap.viewport(), drawable.getGeometry(), point, x, y, mGestureScreenDistance );
 				if ( null == nearest ) {
 					continue;
@@ -179,6 +179,27 @@ public class VectorLayer extends org.oscim.layers.vector.VectorLayer {
 			}
 		}
 		return null;
+	}
+
+	/**
+	 * On the 3D ground, tiles are only drawn again where a stamp changed. vtm
+	 * compares lines with more than two points by identity. They are often
+	 * created again with the same content, for example the unchanged parts of a
+	 * line that was edited, so compare their positions instead.
+	 */
+	@Override
+	protected int getStamp( Drawable d ) {
+		Geometry geometry = d.getGeometry();
+		if ( !( geometry instanceof LineString ) || geometry.getNumPoints() <= 2 ) {
+			return super.getStamp( d );
+		}
+		int stamp = 31 * System.identityHashCode( d.getStyle() ) + d.getPriority();
+		CoordinateSequence positions = ( (LineString) geometry ).getCoordinateSequence();
+		for ( int i = 0; i < positions.size(); i++ ) {
+			stamp = 31 * stamp + Double.hashCode( positions.getX( i ) );
+			stamp = 31 * stamp + Double.hashCode( positions.getY( i ) );
+		}
+		return stamp;
 	}
 
 	private float getCoordinateDistanceFromScreenDistance( float x, float y, float screenDistance ) {

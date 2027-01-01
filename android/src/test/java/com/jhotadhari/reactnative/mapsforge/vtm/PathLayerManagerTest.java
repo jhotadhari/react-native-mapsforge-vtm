@@ -20,11 +20,14 @@ import org.junit.Before;
 import org.junit.BeforeClass;
 import org.junit.Test;
 import org.junit.runner.RunWith;
+import org.locationtech.jts.geom.Coordinate;
 import org.oscim.android.MapView;
 import org.oscim.core.Box;
 import org.oscim.core.GeoPoint;
 import org.oscim.layers.Layer;
 import org.oscim.layers.vector.geometries.Drawable;
+import org.oscim.layers.vector.geometries.LineDrawable;
+import org.oscim.layers.vector.geometries.Style;
 import org.oscim.map.Layers;
 import org.oscim.map.Map;
 import org.oscim.map.ViewController;
@@ -32,6 +35,7 @@ import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.Config;
 
 import java.lang.reflect.Field;
+import java.lang.reflect.Modifier;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
@@ -39,7 +43,9 @@ import java.util.concurrent.CompletableFuture;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNotSame;
 import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
@@ -52,6 +58,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -290,9 +297,8 @@ public class PathLayerManagerTest {
         assertEquals("entryUuid must match", entryUuid, entry.pathUuid);
         // 3 coords in, 3 coords out
         assertEquals("jtsCoordinates length must equal input", 3, entry.jtsCoordinates.length);
-        // Segments: 3 coords => segment from i=1 and i=2 => 2 segments
-        assertEquals("drawables must match segment count", 2, entry.drawables.size());
-        assertEquals("added to the shared layer", 2, addedDrawables.size());
+        assertEquals("a short line is one drawable", 1, entry.drawables.size());
+        assertEquals("added to the shared layer", 1, addedDrawables.size());
 
         // Entry must be registered in the manager.
         assertNotNull("entries must contain the new entry",
@@ -398,8 +404,7 @@ public class PathLayerManagerTest {
 
         PathLayerManager.PathEntry entry = mgr.getEntries().get(entryUuid);
         assertNotNull("Entry must exist after create", entry);
-        // 2 coords => 1 segment
-        assertEquals("One segment drawable", 1, entry.drawables.size());
+        assertEquals("One drawable", 1, entry.drawables.size());
         // It was added to the mock layer.
         assertEquals("One drawable added to vector layer", 1, addedDrawables.size());
     }
@@ -424,7 +429,7 @@ public class PathLayerManagerTest {
 
         // Sanity: entry and drawables exist.
         assertEquals(1, mgr.getEntries().size());
-        assertEquals(2, addedDrawables.size());
+        assertEquals(1, addedDrawables.size());
 
         mgr.remove(entryUuid);
 
@@ -466,14 +471,13 @@ public class PathLayerManagerTest {
 
         assertEquals("Two path entries must be registered",
                 2, mgr.getEntries().size());
-        // Path A: 2 coords => 1 segment; Path B: 3 coords => 2 segments => total 3
-        assertEquals("Total drawables must be 3",
-                3, addedDrawables.size());
+        assertEquals("One drawable per path",
+                2, addedDrawables.size());
 
         // Remove path A — only its drawable goes away.
         mgr.remove("path-a");
-        assertEquals("After removing path-a, 2 drawables remain",
-                2, addedDrawables.size());
+        assertEquals("After removing path-a, one drawable remains",
+                1, addedDrawables.size());
         assertEquals("Only path-b remains in entries",
                 1, mgr.getEntries().size());
         assertNotNull(mgr.getEntries().get("path-b"));
@@ -596,7 +600,10 @@ public class PathLayerManagerTest {
         when(assignments.getMap(0)).thenReturn(assignmentA);
         when(assignments.getMap(1)).thenReturn(assignmentB);
 
+        clearInvocations(mockVectorLayer);
         mgr.applyEntryPriorities(PathLayerManager.DEFAULT_FRAGMENT_UUID, assignments);
+        // Otherwise the new order only shows once the map moves.
+        verify(mockVectorLayer).update();
 
         PathLayerManager.PathEntry entryA = mgr.getEntries().get("path-a");
         PathLayerManager.PathEntry entryB = mgr.getEntries().get("path-b");
@@ -875,6 +882,353 @@ public class PathLayerManagerTest {
 
         assertEquals("All entries must be removed", 0, mgr.getEntries().size());
         assertTrue("All drawables must be removed", addedDrawables.isEmpty());
+    }
+
+    // ------------------------------------------------------------------
+    // Chunks, updates and shared styles
+    // ------------------------------------------------------------------
+
+    /** A zigzag line, no two neighbouring points are equal. */
+    private static double[][] line(int points) {
+        double[][] coords = new double[points][];
+        for (int i = 0; i < points; i++) {
+            coords[i] = new double[]{13 + i * 0.001, 52 + (i % 2) * 0.001};
+        }
+        return coords;
+    }
+
+    private ReadableMap pathParams(double[][] coords, ReadableMap paint) {
+        ReadableMap params = mockCoordParams(coords);
+        configureDefaultParamBehavior(params);
+        if (paint != null) {
+            when(params.hasKey("paint")).thenReturn(true);
+            when(params.getMap("paint")).thenReturn(paint);
+        }
+        return params;
+    }
+
+    private ReadableMap paint(String strokeColor) {
+        ReadableMap paint = mock(ReadableMap.class);
+        when(paint.hasKey("strokeColor")).thenReturn(true);
+        when(paint.getString("strokeColor")).thenReturn(strokeColor);
+        return paint;
+    }
+
+    private ReadableMap stipplePaint() {
+        ReadableMap paint = paint("#ff0000");
+        when(paint.hasKey("stipple")).thenReturn(true);
+        when(paint.getInt("stipple")).thenReturn(20);
+        return paint;
+    }
+
+    /** One point in the middle of the screen, at {@code index} of the line. */
+    private void addScreenPoint(ReadableMap params, int index) {
+        ReadableMap point = mock(ReadableMap.class);
+        when(point.hasKey("index")).thenReturn(true);
+        when(point.getInt("index")).thenReturn(index);
+        when(point.getDouble("x")).thenReturn(0.5);
+        when(point.getDouble("y")).thenReturn(0.5);
+        ReadableArray points = mock(ReadableArray.class);
+        when(points.size()).thenReturn(1);
+        when(points.getMap(0)).thenReturn(point);
+        when(params.hasKey("screenPoints")).thenReturn(true);
+        when(params.getArray("screenPoints")).thenReturn(points);
+    }
+
+    private void clearScreenPoints(ReadableMap params) {
+        ReadableArray none = mock(ReadableArray.class);
+        when(params.hasKey("screenPoints")).thenReturn(true);
+        when(params.getArray("screenPoints")).thenReturn(none);
+    }
+
+    private PathLayerManager.PathEntry createPath(PathLayerManager mgr, String uuid, ReadableMap params) throws Exception {
+        return mgr.create(uuid, PathLayerManager.DEFAULT_FRAGMENT_UUID, params, mock(MapFragment.class),
+                mock(ContentResolver.class), mock(ReactApplicationContext.class)).entry;
+    }
+
+    private void updatePath(PathLayerManager mgr, String uuid, ReadableMap params) throws Exception {
+        mgr.update(uuid, params, mock(MapFragment.class), mock(ContentResolver.class));
+    }
+
+    /** The drawables continue each other and together are the line. */
+    private void assertDraws(double[][] coords, PathLayerManager.PathEntry entry) {
+        List<Coordinate> drawn = new ArrayList<>();
+        for (LineDrawable drawable : entry.drawables) {
+            Coordinate[] chunk = drawable.getGeometry().getCoordinates();
+            assertTrue("chunk is not too long", chunk.length <= PathLayerManager.CHUNK_POINTS);
+            if (!drawn.isEmpty()) {
+                assertTrue("neighbouring chunks share their end point",
+                        drawn.get(drawn.size() - 1).equals2D(chunk[0]));
+            }
+            for (int i = drawn.isEmpty() ? 0 : 1; i < chunk.length; i++) {
+                drawn.add(chunk[i]);
+            }
+        }
+        assertEquals(coords.length, drawn.size());
+        for (int i = 0; i < coords.length; i++) {
+            assertEquals(coords[i][0], drawn.get(i).x, 0);
+            assertEquals(coords[i][1], drawn.get(i).y, 0);
+        }
+        assertEquals("the layer has exactly these drawables",
+                new java.util.HashSet<Drawable>(entry.drawables), new java.util.HashSet<>(addedDrawables));
+        assertEquals(entry.drawables.size(), addedDrawables.size());
+    }
+
+    @Test
+    public void longLine_isDrawnInChunks() throws Exception {
+        int[][] pointsAndChunks = {{2, 1}, {99, 1}, {100, 1}, {101, 2}, {199, 2}, {200, 3}, {1000, 11}};
+        PathLayerManager mgr = createManagerWithFakeLayer();
+        for (int[] expected : pointsAndChunks) {
+            double[][] coords = line(expected[0]);
+            PathLayerManager.PathEntry entry = createPath(mgr, "path", pathParams(coords, null));
+            assertEquals(expected[0] + " points", expected[1], entry.drawables.size());
+            assertDraws(coords, entry);
+            mgr.remove("path");
+            // Removing the last entry also prunes its fragment.
+            createManagerWithFakeLayer();
+        }
+    }
+
+    @Test
+    public void repeatedPositions_areDrawnOnce() throws Exception {
+        PathLayerManager mgr = createManagerWithFakeLayer();
+        double[][] coords = {{13, 52}, {13, 52}, {13.1, 52}, {13.1, 52}, {13.2, 52}, {13.2, 52}};
+        PathLayerManager.PathEntry entry = createPath(mgr, "path", pathParams(coords, null));
+        assertDraws(new double[][]{{13, 52}, {13.1, 52}, {13.2, 52}}, entry);
+        assertEquals("the entry keeps all coordinates", 6, entry.jtsCoordinates.length);
+    }
+
+    @Test
+    public void lineOfEqualPositions_isNoError() throws Exception {
+        PathLayerManager mgr = createManagerWithFakeLayer();
+        PathLayerManager.PathEntry entry = createPath(mgr, "path",
+                pathParams(new double[][]{{13, 52}, {13, 52}, {13, 52}}, null));
+        assertEquals(1, entry.drawables.size());
+        assertEquals(2, entry.drawables.get(0).getGeometry().getNumPoints());
+    }
+
+    @Test
+    public void patternedLine_isOneDrawable() throws Exception {
+        PathLayerManager mgr = createManagerWithFakeLayer();
+        PathLayerManager.PathEntry entry = createPath(mgr, "path", pathParams(line(250), stipplePaint()));
+        assertEquals(1, entry.drawables.size());
+        updatePath(mgr, "path", pathParams(line(260), null));
+        assertEquals(1, entry.drawables.size());
+        assertEquals(260, entry.drawables.get(0).getGeometry().getNumPoints());
+        assertEquals(1, addedDrawables.size());
+    }
+
+    @Test
+    public void growingLine_fillsUpTheLastChunk() throws Exception {
+        PathLayerManager mgr = createManagerWithFakeLayer();
+        PathLayerManager.PathEntry entry = createPath(mgr, "path", pathParams(line(1), null));
+        assertEquals(0, entry.drawables.size());
+        for (int points : new int[]{2, 3, 4, 98, 99, 100, 101, 102, 198, 199, 200, 201}) {
+            List<LineDrawable> before = new ArrayList<>(entry.drawables);
+            updatePath(mgr, "path", pathParams(line(points), null));
+            assertDraws(line(points), entry);
+            assertEquals(points + " points", (points - 2) / 99 + 1, entry.drawables.size());
+            for (int i = 0; i < before.size() - 1; i++) {
+                assertSame("only the last chunk changes", before.get(i), entry.drawables.get(i));
+            }
+        }
+    }
+
+    @Test
+    public void growingLine_severalChunksAtOnce() throws Exception {
+        PathLayerManager mgr = createManagerWithFakeLayer();
+        PathLayerManager.PathEntry entry = createPath(mgr, "path", pathParams(line(150), null));
+        updatePath(mgr, "path", pathParams(line(420), null));
+        assertDraws(line(420), entry);
+        assertEquals(5, entry.drawables.size());
+    }
+
+    /** The line must be complete whenever the worker thread can look at it. */
+    @Test
+    public void update_addsTheNewDrawablesBeforeItRemovesTheOld() throws Exception {
+        PathLayerManager mgr = createManagerWithFakeLayer();
+        createPath(mgr, "path", pathParams(line(10), null));
+        doAnswer(inv -> {
+            assertTrue("under the monitor of the layer", Thread.holdsLock(mockVectorLayer));
+            addedDrawables.remove((Object) inv.getArgument(0));
+            assertFalse("something is drawn", addedDrawables.isEmpty());
+            return null;
+        }).when(mockVectorLayer).remove(any(Drawable.class));
+        updatePath(mgr, "path", pathParams(line(11), null));
+        updatePath(mgr, "path", pathParams(new double[][]{{1, 2}, {3, 4}}, null));
+        assertEquals(1, addedDrawables.size());
+    }
+
+    @Test
+    public void growingLine_keepsDrawablesOfASubclass() throws Exception {
+        PathLayerManager mgr = createManagerWithFakeLayer();
+        PathLayerManager.PathEntry entry = createPath(mgr, "path", pathParams(line(5), null));
+        // What the color ramp extension does after its super call.
+        addedDrawables.clear();
+        entry.drawables.clear();
+        LineDrawable own = new LineDrawable(new double[]{13, 52, 13.004, 52}, entry.lastStyle);
+        entry.drawables.add(own);
+        addedDrawables.add(own);
+
+        updatePath(mgr, "path", pathParams(line(7), null));
+
+        assertEquals(2, entry.drawables.size());
+        assertSame(own, entry.drawables.get(0));
+        assertEquals("from the last old point on",
+                3, entry.drawables.get(1).getGeometry().getNumPoints());
+    }
+
+    @Test
+    public void update_withoutAChangeDrawsNothing() throws Exception {
+        PathLayerManager mgr = createManagerWithFakeLayer();
+        PathLayerManager.PathEntry entry = createPath(mgr, "path", pathParams(line(150), paint("#00ff00")));
+        List<LineDrawable> before = new ArrayList<>(entry.drawables);
+        clearInvocations(mockVectorLayer);
+
+        updatePath(mgr, "path", pathParams(line(150), null));
+        updatePath(mgr, "path", pathParams(line(150), paint("#00ff00")));
+
+        assertEquals(before, entry.drawables);
+        verify(mockVectorLayer, never()).add(any(Drawable.class));
+        verify(mockVectorLayer, never()).remove(any(Drawable.class));
+        verify(mockVectorLayer, never()).update();
+    }
+
+    @Test
+    public void update_ofElevationsIsStoredButNotDrawn() throws Exception {
+        PathLayerManager mgr = createManagerWithFakeLayer();
+        PathLayerManager.PathEntry entry = createPath(mgr, "path",
+                pathParams(new double[][]{{13, 52, 1}, {14, 53, 2}}, null));
+        LineDrawable before = entry.drawables.get(0);
+        updatePath(mgr, "path", pathParams(new double[][]{{13, 52, 100}, {14, 53, 200}}, null));
+        assertSame(before, entry.drawables.get(0));
+        assertEquals(200, entry.jtsCoordinates[1].z, 0);
+    }
+
+    @Test
+    public void update_ofThePaintDrawsAgain() throws Exception {
+        PathLayerManager mgr = createManagerWithFakeLayer();
+        PathLayerManager.PathEntry entry = createPath(mgr, "path", pathParams(line(150), paint("#00ff00")));
+        Style before = entry.lastStyle;
+        updatePath(mgr, "path", pathParams(line(150), paint("#0000ff")));
+        assertDraws(line(150), entry);
+        assertNotSame(before, entry.lastStyle);
+        for (LineDrawable drawable : entry.drawables) {
+            assertSame(entry.lastStyle, drawable.getStyle());
+        }
+    }
+
+    @Test
+    public void update_keepsThePriority() throws Exception {
+        PathLayerManager mgr = createManagerWithFakeLayer();
+        PathLayerManager.PathEntry entry = createPath(mgr, "path", pathParams(line(5), null));
+        entry.positionIndex = 7000;
+        updatePath(mgr, "path", pathParams(line(120), null));
+        for (LineDrawable drawable : entry.drawables) {
+            assertEquals(7000, drawable.getPriority());
+        }
+    }
+
+    /** updateAnchoredEntries finds the drawables of a point by its index. */
+    @Test
+    public void anchoredLine_hasOneDrawablePerSegment() throws Exception {
+        PathLayerManager mgr = createManagerWithFakeLayer();
+        when(mockMap.getMapPosition()).thenReturn(new org.oscim.core.MapPosition(50, 10, 1000));
+        PathLayerManager.PathEntry entry = createPath(mgr, "path", pathParams(line(4), null));
+        assertEquals(1, entry.drawables.size());
+
+        ReadableMap anchored = pathParams(line(4), null);
+        addScreenPoint(anchored, 4);
+        updatePath(mgr, "path", anchored);
+
+        assertEquals(5, entry.jtsCoordinates.length);
+        assertEquals(4, entry.drawables.size());
+        assertEquals(4, addedDrawables.size());
+        for (int i = 0; i < 4; i++) {
+            Coordinate[] segment = entry.drawables.get(i).getGeometry().getCoordinates();
+            assertEquals(2, segment.length);
+            assertTrue("reversed", segment[0].equals2D(entry.jtsCoordinates[i + 1]));
+            assertTrue("reversed", segment[1].equals2D(entry.jtsCoordinates[i]));
+        }
+
+        ReadableMap plain = pathParams(line(4), null);
+        clearScreenPoints(plain);
+        updatePath(mgr, "path", plain);
+
+        assertTrue(entry.anchors.isEmpty());
+        assertDraws(line(4), entry);
+        assertEquals(1, entry.drawables.size());
+    }
+
+    @Test
+    public void entriesWithTheSamePaint_shareTheStyle() throws Exception {
+        PathLayerManager mgr = createManagerWithFakeLayer();
+        Style a = createPath(mgr, "a", pathParams(line(2), paint("#00ff00"))).lastStyle;
+        Style b = createPath(mgr, "b", pathParams(line(3), paint("#00ff00"))).lastStyle;
+        Style c = createPath(mgr, "c", pathParams(line(3), paint("#0000ff"))).lastStyle;
+        assertSame(a, b);
+        assertNotSame(a, c);
+    }
+
+    @Test
+    public void sharedStyles_areBounded() throws Exception {
+        PathLayerManager mgr = createManagerWithFakeLayer();
+        for (int i = 0; i < PathLayerManager.MAX_SHARED_STYLES + 10; i++) {
+            createPath(mgr, "path-" + i, pathParams(line(2), paint(String.format("#0000%02x", i))));
+        }
+        Field f = PathLayerManager.class.getDeclaredField("sharedStyles");
+        f.setAccessible(true);
+        assertEquals(PathLayerManager.MAX_SHARED_STYLES, ((java.util.Map<?, ?>) f.get(mgr)).size());
+    }
+
+    /** Fails when a new vtm has more fields: lines would get the style of others. */
+    @Test
+    public void styleKey_hasAllFieldsOfAStyle() {
+        int fields = 0;
+        for (Field field : Style.class.getDeclaredFields()) {
+            if (!Modifier.isStatic(field.getModifiers()) && !field.isSynthetic()) {
+                assertTrue(field.getName() + " is immutable", Modifier.isFinal(field.getModifiers()));
+                fields++;
+            }
+        }
+        assertEquals(fields, PathLayerManager.styleKey(Style.builder().build()).size());
+    }
+
+    // ------------------------------------------------------------------
+    // Gesture support of the shared layer
+    // ------------------------------------------------------------------
+
+    private void verifyGestureSupport(boolean expected) {
+        verify(mockVectorLayer, times(1)).setSupportsGestures(expected);
+        verify(mockVectorLayer, never()).setSupportsGestures(!expected);
+        clearInvocations(mockVectorLayer);
+    }
+
+    @Test
+    public void gestureSupport_followsTheEntries() throws Exception {
+        PathLayerManager mgr = createManagerWithFakeLayer();
+        createPath(mgr, "a", pathParams(line(2), null));
+        verifyGestureSupport(false);
+
+        ReadableMap withGestures = pathParams(line(2), null);
+        when(withGestures.hasKey("supportsGestures")).thenReturn(true);
+        when(withGestures.getBoolean("supportsGestures")).thenReturn(true);
+        createPath(mgr, "b", withGestures);
+        verifyGestureSupport(true);
+
+        mgr.updateSupportsGestures("a", true);
+        verifyGestureSupport(true);
+        mgr.updateSupportsGestures("a", true);
+        verifyGestureSupport(true);
+        mgr.updateSupportsGestures("a", false);
+        verifyGestureSupport(true);
+
+        createPath(mgr, "c", pathParams(line(2), null));
+        verifyGestureSupport(true);
+        mgr.remove("b");
+        verifyGestureSupport(false);
+        mgr.remove("unknown");
+        verifyGestureSupport(false);
     }
 
     // ------------------------------------------------------------------

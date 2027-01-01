@@ -28,6 +28,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- **`LayerPath` is faster with many lines** — the component is memoized, lines
+  are drawn in pieces of up to 100 points instead of segment by segment, and
+  neighbouring lines with the same paint share a draw call. Corners within a piece are no
+  longer rounded, and `dropDistance` now has an effect on them. Crossings of
+  lines with the same half-transparent paint and `transparent` no longer get
+  darker. Lines with
+  screen-anchored points are still drawn segment by segment.
+- **`LayerPath`: `onChange` no longer fires right after `onCreate`** — an
+  unnecessary update was sent after each create. Updates are now only sent when
+  the `coordinates` array, `paint` or `responseInclude` changed. Use `onCreate`
+  for the first response. See [LayerPath](docs/components/layer-path.md).
 - **Hillshading with 1 arc second** — `AdaptiveClasyHillShading` no longer
   doubles the resolution of such tiles by default, which takes a quarter of the
   memory. 3 arc second tiles are unchanged. Shading that is already in the disk
@@ -42,6 +53,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **`useMapEventInterval` could block the app** — when a callback took longer than
+  the interval, its ticks piled up. The next one is now scheduled when the
+  callback is done. Also concerns `useViewportBbox`.
+- **New paths could stay in the wrong order** while the map stood still.
+- **`LayerPath` could flicker when its paint or coordinates changed** — the old
+  line is now replaced in one step.
 - **Map handle lost after a new activity** — `createMapHandleRegistry()`:
   `unwire()` takes the handle it belongs to and then leaves a newer one wired.
   Pass it in your cleanup, otherwise the old React tree can remove the handle

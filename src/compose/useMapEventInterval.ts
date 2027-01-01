@@ -13,6 +13,10 @@ import type { MapEventResponse } from '../NativeViews/MapsforgeVtmViewNativeComp
  * timer.  This avoids churn when callbacks capture state that changes on
  * every render.
  *
+ * The next tick is only scheduled once the callback is done. React Native
+ * queues the ticks of a `setInterval` also while the JS thread is busy, so a
+ * callback that takes longer than the interval would block it for good.
+ *
  * @param eventRef    - A ref whose `.current` holds the most recent map
  *                      event.  Typically wired via
  *                      `<MapContainer onMapUpdate={…} />` or obtained
@@ -31,10 +35,22 @@ export function useMapEventInterval(
 	callbackRef.current = callback;
 
 	useEffect(() => {
-		const id = setInterval(() => {
-			callbackRef.current(eventRef.current ?? null);
-		}, intervalMs);
-		return () => clearInterval(id);
+		let isActive = true;
+		let id: ReturnType<typeof setTimeout>;
+		const tick = () => {
+			try {
+				callbackRef.current(eventRef.current ?? null);
+			} finally {
+				if (isActive) {
+					id = setTimeout(tick, intervalMs);
+				}
+			}
+		};
+		id = setTimeout(tick, intervalMs);
+		return () => {
+			isActive = false;
+			clearTimeout(id);
+		};
 		// eventRef is a MutableRefObject — its identity is stable across
 		// renders, so it doesn't need to be in the dependency array.
 		// eslint-disable-next-line react-hooks/exhaustive-deps

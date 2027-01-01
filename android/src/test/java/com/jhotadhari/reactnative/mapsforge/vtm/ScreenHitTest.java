@@ -19,6 +19,7 @@ import org.locationtech.jts.geom.Geometry;
 import org.locationtech.jts.geom.GeometryFactory;
 import org.oscim.core.GeoPoint;
 import org.oscim.core.MapPosition;
+import org.oscim.core.MercatorProjection;
 import org.oscim.core.Point;
 import org.oscim.map.Ground;
 import org.oscim.map.Viewport;
@@ -106,6 +107,23 @@ public class ScreenHitTest {
 		assertEquals( 80, screen.x, 1 );
 		assertEquals( 120, screen.y, 1 );
 		assertNull( nearest( v, line, 100, 100, 25 ) );
+	}
+
+	@Test
+	public void partOfALineThatIsNotHidden() {
+		Viewport v = viewport( 0 );
+		when( v.getGround() ).thenReturn( mock( Ground.class ) );
+		// Up and down again, 10 and 20 pixels from the point. The closer part is hidden.
+		Geometry line = new GeometryFactory().createLineString( new Coordinate[]{
+			coordinate( v, 110, -100 ), coordinate( v, 110, 200 ),
+			coordinate( v, 120, 200 ), coordinate( v, 120, -100 ) } );
+		double hiddenUntil = MercatorProjection.longitudeToX( 115 * DEGREES_PER_PIXEL );
+		when( v.isHidden( anyDouble(), anyDouble() ) )
+			.thenAnswer( i -> (double) i.getArgument( 0 ) < hiddenUntil );
+		Coordinate hit = nearest( v, line, 100, 50, 30 );
+		assertNotNull( hit );
+		assertEquals( 120 * DEGREES_PER_PIXEL, hit.x, 1e-5 );
+		assertNull( nearest( v, line, 100, 50, 15 ) );
 	}
 
 	@Test

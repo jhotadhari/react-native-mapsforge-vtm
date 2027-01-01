@@ -1,7 +1,7 @@
 /**
  * External dependencies
  */
-import { useContext, useEffect, useMemo, useRef } from 'react';
+import { memo, useContext, useEffect, useMemo, useRef } from 'react';
 
 /**
  * Internal dependencies
@@ -25,6 +25,7 @@ import {
 	enqueueRemovePath,
 } from '../compose/PathBatchQueue';
 import { enqueueUpdatePath } from '../compose/PathUpdateBatchQueue';
+import { forgetContent, takeChanges, type SentPath } from '../compose/sentPath';
 import reportNativeError from '../reportNativeError';
 import MapHandleContext from '../context/MapHandleContext';
 import SharedLayerContext from '../context/SharedLayerContext';
@@ -32,7 +33,7 @@ import { fragmentUuidFor, runUuidFor } from '../scene/ids';
 
 const moduleDefaults = LayerPathModule.getConstants();
 
-const LayerPath = ({
+const LayerPathBase = ({
 	coordinates,
 	responseInclude: responseIncludeParams,
 	gestureScreenDistance,
@@ -81,6 +82,9 @@ const LayerPath = ({
 		[coordinates]
 	);
 
+	const paintJson = paint ? JSON.stringify(paint) : null;
+	const responseIncludeJson = JSON.stringify(responseInclude);
+
 	// onTrigger is different, it doesn't require native gesture detection.
 	const supportsGestures = !!onPress || !!onLongPress || !!onDoubleTap;
 
@@ -107,6 +111,9 @@ const LayerPath = ({
 	// The fragment uuid the current native entry was created under — ground
 	// truth for detecting a run re-key (first member removed).
 	const usedFragmentUuidRef = useRef<string | null>(null);
+
+	// What the native entry got last, by its create or by an update.
+	const sentRef = useRef<SentPath>({ uuid: null });
 
 	const { uuid, triggerCreate, triggerRemove } = useNativeLayerLifecycle({
 		// Standalone creation waits for the scene-resolved run key: without
@@ -140,6 +147,18 @@ const LayerPath = ({
 			const layerUuids = scene
 				.planWithResolved(isGrouped ? entryUid : anchorUid)
 				.layers.map((l) => l.uuid);
+			// Props that change while the create is in flight differ from this
+			// and are sent once the uuid is known. Each create has its own
+			// object, so one that was superseded can't claim the newer one.
+			const sent: SentPath = {
+				uuid: null,
+				geoCoordinates,
+				screenPoints,
+				paintJson,
+				responseIncludeJson,
+				supportsGestures,
+			};
+			sentRef.current = sent;
 			return enqueueCreatePath({
 				nativeNodeHandle,
 				fragmentUuid,
@@ -153,6 +172,7 @@ const LayerPath = ({
 				...(responseInclude && { responseInclude }),
 				...(gestureScreenDistance && { gestureScreenDistance }),
 			}).then((response: LayerPathResponse) => {
+				sent.uuid = response.uuid;
 				triggerOnCreate && onCreate ? onCreate(response) : null;
 				triggerOnChange && onChange ? onChange(response) : null;
 				return response.uuid;
@@ -222,33 +242,45 @@ const LayerPath = ({
 	// a bulk re-render (e.g. zoom re-simplification) collapses N per-entry
 	// updates into one native updateLayers call.
 	//
-	// `paint` is only included when it actually changed: the native side
-	// treats a paint-less update as an append-only candidate and reuses the
-	// entry's last style, which lets live paths (e.g. track recording) grow
-	// without a teardown/rebuild flicker.
-	const prevPaintJsonRef = useRef<string | null>(null);
-	const paintJson = paint ? JSON.stringify(paint) : null;
+	// Only sent when something differs from what the entry got last, which
+	// includes its create. `paint` is only included when it actually changed:
+	// without it the native side keeps the style of the entry.
 	useEffect(() => {
-		if (uuid && nativeNodeHandle && hasCoordinates) {
-			const paintChanged = prevPaintJsonRef.current !== paintJson;
-			prevPaintJsonRef.current = paintJson;
-			enqueueUpdatePath({
-				nativeNodeHandle,
-				uuid,
-				coordinates: geoCoordinates,
-				// Always sent (possibly empty): the key itself carries the
-				// "replace the anchor set" semantics on the native side.
-				screenPoints,
-				...(paintChanged && paint && { paint }),
-				...(responseInclude && { responseInclude }),
-			})
-				.then((response: LayerPathResponse) => {
-					onChange ? onChange(response) : null;
-				})
-				.catch((err: ErrorBase) => {
-					reportNativeError(err, onError);
-				});
+		if (!uuid || !nativeNodeHandle || !hasCoordinates) {
+			return;
 		}
+		if (sentRef.current.uuid !== uuid) {
+			sentRef.current = { uuid };
+		}
+		const sent = sentRef.current;
+		const changes = takeChanges(sent, {
+			geoCoordinates,
+			screenPoints,
+			paintJson,
+			responseIncludeJson,
+		});
+		if (!changes) {
+			return;
+		}
+		const update = enqueueUpdatePath({
+			nativeNodeHandle,
+			uuid,
+			coordinates: geoCoordinates,
+			// Always sent (possibly empty): the key itself carries the
+			// "replace the anchor set" semantics on the native side.
+			screenPoints,
+			...(changes.paintChanged && paint && { paint }),
+			...(responseInclude && { responseInclude }),
+		});
+		// The next run of this effect sends everything again.
+		update.catch(() => forgetContent(sent));
+		update
+			.then((response: LayerPathResponse) => {
+				onChange ? onChange(response) : null;
+			})
+			.catch((err: ErrorBase) => {
+				reportNativeError(err, onError);
+			});
 	}, [
 		uuid,
 		nativeNodeHandle,
@@ -258,22 +290,31 @@ const LayerPath = ({
 		paint,
 		paintJson,
 		responseInclude,
+		responseIncludeJson,
 		onChange,
 		onError,
 	]);
 
 	// Update gesture detection on the existing native layer when the
 	// handlers change, instead of tearing down and recreating the layer.
+	// The create already carried the first value.
 	useEffect(() => {
-		if (uuid && nativeNodeHandle) {
-			LayerPathModule.updateSupportsGestures({
-				nativeNodeHandle,
-				uuid,
-				supportsGestures,
-			}).catch((err: ErrorBase) => {
-				reportNativeError(err, onError);
-			});
+		if (!uuid || !nativeNodeHandle) {
+			return;
 		}
+		const sent = sentRef.current;
+		if (sent.uuid === uuid && sent.supportsGestures === supportsGestures) {
+			return;
+		}
+		sent.supportsGestures = supportsGestures;
+		LayerPathModule.updateSupportsGestures({
+			nativeNodeHandle,
+			uuid,
+			supportsGestures,
+		}).catch((err: ErrorBase) => {
+			sent.supportsGestures = undefined;
+			reportNativeError(err, onError);
+		});
 	}, [
 		uuid,
 		nativeNodeHandle,
@@ -318,6 +359,11 @@ const LayerPath = ({
 	return anchorElement;
 };
 
-LayerPath.defaults = moduleDefaults;
+// Memoized: with thousands of paths, rendering all of them again because one
+// came or went keeps the JS thread busy.
+const LayerPath = Object.assign(memo(LayerPathBase), {
+	displayName: 'LayerPath',
+	defaults: moduleDefaults,
+});
 
 export default LayerPath;

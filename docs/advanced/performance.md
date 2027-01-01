@@ -26,12 +26,15 @@ native fragments:
 ```
 
 Without `SharedLayer`: N native layers + N draw calls.
-With `SharedLayer`: 1 native layer + N drawables + 1 draw call.
+With `SharedLayer`: 1 native layer + at least N drawables + 1 draw call for each
+run of neighbouring paths with the same paint.
 
 ## Use LayerPath for bulk rendering
 
-`LayerPath` uses a shared native `VectorLayer` — 1000 paths = 1 GPU draw
-call. `LayerPathJts` creates one native `PathLayer` per component — 30
+`LayerPath` uses a shared native `VectorLayer` — 1000 paths with the same paint
+= 1 GPU draw call. Where the paint changes from one path to the next, a new draw
+call starts, so order paths by paint if their order doesn't matter.
+`LayerPathJts` creates one native `PathLayer` per component — 30
 paths = 30 draw calls. Choose the right one for your use case.
 
 ## Marker batch insertion
@@ -62,6 +65,10 @@ JS scene model.
 `LayerPath` geometry/paint updates are batched through a path-update queue:
 a bulk re-render (e.g. zoom re-simplification) collapses N per-entry
 `updateCoordinates` calls into one `updateLayers` bridge call per frame.
+
+Paths send nothing when neither their `coordinates` array nor the content of
+`paint` and `responseInclude` changed. So keep the same array for a line that
+stays as it is: a new one is sent again, also with the same positions.
 
 ## Avoid unnecessary layer recreations
 
