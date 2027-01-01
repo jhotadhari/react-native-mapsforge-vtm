@@ -53,6 +53,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **Spikes on thick lines** — seen from far away, a line that turns back on
+  itself no longer grows long needles. Fixed in the bundled vtm.
 - **`useMapEventInterval` could block the app** — when a callback took longer than
   the interval, its ticks piled up. The next one is now scheduled when the
   callback is done. Also concerns `useViewportBbox`.

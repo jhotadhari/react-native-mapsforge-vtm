@@ -157,7 +157,7 @@ or [fork the repository and make pull requests](./CONTRIBUTING.md).
 ## License
 
 MIT. The bundled vtm is under the LGPL v3 and modified, see
-[its README](./android/libs/vtm-terrain-ee058d07/README.md) for the source and the license.
+[its README](./android/libs/vtm-terrain-b9941b5f/README.md) for the source and the license.
 
 ## Apps using react-native-mapsforge-vtm
 
