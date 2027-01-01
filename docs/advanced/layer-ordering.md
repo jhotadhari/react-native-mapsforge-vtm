@@ -130,7 +130,7 @@ etc.), correct order is preserved without sentinels:
 
 A fragment is a native layer that hosts multiple JS-level components of the
 same type. 50 `<LayerPath>` components inside a `<SharedLayer>` share one
-native `VectorLayer` — each component is a drawable on that fragment.
+native `VectorLayer` — each component is one or more drawables on that fragment.
 
 ### Fragment boundaries
 

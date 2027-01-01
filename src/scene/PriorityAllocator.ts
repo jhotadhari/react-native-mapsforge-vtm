@@ -88,29 +88,32 @@ export class PriorityAllocator {
 		}
 
 		// Second pass: assign new entries midpoints between neighbours.
+		// `upperIndex` is the next entry that already has a priority. It only
+		// moves forward, so the whole pass is linear.
+		let upperIndex = 0;
 		for (let i = 0; i < orderedEntryUids.length; i++) {
 			const uid = orderedEntryUids[i]!;
 			if (next.has(uid)) {
 				continue;
 			}
 
-			// Find the nearest already-assigned neighbour below and above.
-			let lower: number | undefined;
-			for (let j = i - 1; j >= 0; j--) {
-				const p = next.get(orderedEntryUids[j]!);
-				if (p !== undefined) {
-					lower = p;
-					break;
+			// Everything before i is assigned, so the neighbour below is the
+			// previous entry.
+			const lower =
+				i > 0 ? next.get(orderedEntryUids[i - 1]!) : undefined;
+			if (upperIndex <= i) {
+				upperIndex = i + 1;
+				while (
+					upperIndex < orderedEntryUids.length &&
+					!next.has(orderedEntryUids[upperIndex]!)
+				) {
+					upperIndex++;
 				}
 			}
-			let upper: number | undefined;
-			for (let j = i + 1; j < orderedEntryUids.length; j++) {
-				const p = next.get(orderedEntryUids[j]!);
-				if (p !== undefined) {
-					upper = p;
-					break;
-				}
-			}
+			const upper =
+				upperIndex < orderedEntryUids.length
+					? next.get(orderedEntryUids[upperIndex]!)
+					: undefined;
 
 			let p: number;
 			if (lower === undefined && upper === undefined) {

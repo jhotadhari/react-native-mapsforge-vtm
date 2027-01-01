@@ -231,7 +231,7 @@ library exposes these hooks on the Java side:
 | Hook | Location | Purpose |
 |---|---|---|
 | `createPathLayerManager(nativeNodeHandle, mapView)` | `LayerPath.java` | Factory method — override to return a custom `PathLayerManager` subclass |
-| `drawSegments(...)` | `PathLayerManager.java` | `protected` — override to customize how `LineDrawable` objects are styled per segment |
+| `drawSegments(...)` | `PathLayerManager.java` | `protected` — override to customize how a line is split into `LineDrawable` objects and how they are styled. One drawable per 100 points, or per segment for lines with screen-anchored points: don't rely on one per segment |
 | `getStyleBuilder(styleMap)` | `PathLayerManager.java` | `protected` — override to customize `Style.Builder` creation |
 
 Extension TurboModules override `createPathLayerManager()` to inject their custom

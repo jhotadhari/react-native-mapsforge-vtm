@@ -40,8 +40,10 @@ import org.oscim.utils.geom.GeomBuilder;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
@@ -57,6 +59,12 @@ import java.util.concurrent.ConcurrentHashMap;
  * The shared {@code VectorLayer}'s {@code UuidResolver} maps each
  * {@link Drawable} back to its owning path entry uuid, so gesture events
  * carry the correct per-component uuid.
+ *
+ * <h3>Drawables of an entry</h3>
+ * vtm searches, sorts and converts all visible drawables again while the map
+ * moves, so an entry has as few as possible: one per {@link #CHUNK_POINTS}
+ * points, one per segment while it has screen-anchored points, and a single
+ * one for patterned styles. See {@link #drawSegments}.
  */
 public class PathLayerManager extends LayerManager<PathLayerManager.PathEntry> {
 
@@ -69,6 +77,15 @@ public class PathLayerManager extends LayerManager<PathLayerManager.PathEntry> {
 	 * keys now, so this is only a safety net for callers that omit fragmentUuid.
 	 */
 	public static final String DEFAULT_FRAGMENT_UUID = "__vtm_shared_path__0";
+
+	/**
+	 * Most points of one drawable of a plain line. More means fewer drawables,
+	 * but also more that is converted and clipped when only a part is visible.
+	 */
+	static final int CHUNK_POINTS = 100;
+
+	/** Most styles that are kept for sharing, see {@link #shareStyle}. */
+	static final int MAX_SHARED_STYLES = 64;
 
 	// ── Factory ─────────────────────────────────────────────────────────
 
@@ -109,6 +126,11 @@ public class PathLayerManager extends LayerManager<PathLayerManager.PathEntry> {
 		 * append-only updates that carry no new paint). */
 		@Nullable
 		public Style lastStyle;
+		/** The last chunk of a plain line, which a growing line fills up. */
+		@Nullable
+		LineDrawable lastChunk;
+		/** Index of the first coordinate of {@link #lastChunk}. */
+		int lastChunkStart;
 
 		public PathEntry(
 			@NonNull String pathUuid,
@@ -131,6 +153,18 @@ public class PathLayerManager extends LayerManager<PathLayerManager.PathEntry> {
 
 	/** Maps each Drawable in the shared VectorLayer back to its path entry uuid. */
 	protected final Map<Drawable, String> drawableToEntry = new ConcurrentHashMap<>();
+
+	/** Uuids of the entries that have gesture handlers, see {@link #syncGestureSupport}. */
+	private final Set<String> gestureEntries = ConcurrentHashMap.newKeySet();
+
+	/** Styles in use, least recently used first, see {@link #shareStyle}. */
+	private final Map<List<Object>, Style> sharedStyles =
+		new LinkedHashMap<List<Object>, Style>(16, 0.75f, true) {
+			@Override
+			protected boolean removeEldestEntry(Map.Entry<List<Object>, Style> eldest) {
+				return size() > MAX_SHARED_STYLES;
+			}
+		};
 
 	// ── Constructor ─────────────────────────────────────────────────────
 
@@ -212,7 +246,7 @@ public class PathLayerManager extends LayerManager<PathLayerManager.PathEntry> {
 		ReadableMap styleMap = Utils.rMapHasKey(params, "paint")
 			? params.getMap("paint")
 			: null;
-		Style.Builder styleBuilder = getStyleBuilder(styleMap, reactContext);
+		Style style = shareStyle(getStyleBuilder(styleMap, reactContext).build());
 
 		int positionIndex = APPEND_PRIORITY;
 
@@ -226,14 +260,14 @@ public class PathLayerManager extends LayerManager<PathLayerManager.PathEntry> {
 		);
 		entry.anchors.addAll(anchors);
 
-		// Draw LineDrawable segments onto the fragment's VectorLayer.
+		// Draw the line onto the fragment's VectorLayer.
 		VectorLayer vectorLayer = (VectorLayer) getSharedLayer(fragmentUuid);
 		if (vectorLayer == null) {
 			throw new IllegalStateException(
 				"No shared VectorLayer found for fragmentUuid '" + fragmentUuid
 					+ "'. Known fragments: " + sharedLayerFragments.keySet());
 		}
-		drawSegments(jtsCoordinates, styleBuilder.build(), entryUuid, vectorLayer, entry);
+		drawSegments(jtsCoordinates, style, entryUuid, vectorLayer, entry);
 		vectorLayer.update();
 
 		if (!anchors.isEmpty()) {
@@ -291,15 +325,11 @@ public class PathLayerManager extends LayerManager<PathLayerManager.PathEntry> {
 		// screenPoints key present = replace the whole anchor set (an empty
 		// array clears it); absent = keep the existing anchors.
 		boolean anchorsProvided = Utils.rMapHasKey(params, "screenPoints");
-		// Snapshot BEFORE replacing: the rebuild-without-coordinates branch
-		// below must drop the OLD anchor slots from the stored coordinates,
-		// not the freshly parsed ones (indices may have shifted).
-		List<ScreenAnchorPoint> previousAnchors = new ArrayList<>(entry.anchors);
-		if (anchorsProvided) {
-			entry.anchors.clear();
-			entry.anchors.addAll(parseScreenPoints(params));
-		}
-		boolean anchored = !entry.anchors.isEmpty();
+		List<ScreenAnchorPoint> anchors = anchorsProvided
+			? parseScreenPoints(params)
+			: new ArrayList<>(entry.anchors);
+		boolean wasAnchored = !entry.anchors.isEmpty();
+		boolean anchored = !anchors.isEmpty();
 
 		Coordinate[] jtsCoordinates = coordinates != null && coordinates.size() > 0
 			? readableArrayToJtsCoordinates(coordinates)
@@ -307,79 +337,56 @@ public class PathLayerManager extends LayerManager<PathLayerManager.PathEntry> {
 
 		if (anchored && jtsCoordinates != null) {
 			// Re-insert the anchored slots into the new geo coordinates.
-			jtsCoordinates = buildResolvedCoordinates(jtsCoordinates, entry.anchors);
+			jtsCoordinates = buildResolvedCoordinates(jtsCoordinates, anchors);
 		} else if (anchored && anchorsProvided) {
 			// Anchor set changed without new coordinates: rebuild from the
 			// entry's existing geo points (drop the PREVIOUS anchor slots).
 			jtsCoordinates = buildResolvedCoordinates(
-				extractGeoCoordinates(entry.jtsCoordinates, previousAnchors),
-				entry.anchors
+				extractGeoCoordinates(entry.jtsCoordinates, entry.anchors),
+				anchors
 			);
 		}
 
-		// Append-only fast path: the new coordinates extend the previous
-		// ones (same prefix) and no paint change was sent. Instead of
-		// removing every drawable and re-adding them (which flickers on
-		// every appended point, e.g. live track recording), only the new
-		// segment drawables are added on top of the existing ones.
-		// Anchored entries are excluded: their stored coordinates mutate
-		// per frame, so a prefix comparison would be meaningless.
-		boolean appendOnly = !anchored
-			&& jtsCoordinates != null
-			&& jtsCoordinates.length > 0
-			&& styleMap == null
-			&& entry.jtsCoordinates != null
-			&& jtsCoordinates.length >= entry.jtsCoordinates.length
-			&& sameCoordinatePrefix(entry.jtsCoordinates, jtsCoordinates);
-
-		// The effective style after this update — needed upfront so
-		// patterned entries (texture / stipple) can take their
-		// single-drawable path even when this update carries no paint.
-		Style effectiveStyle = styleMap != null
-			? getStyleBuilder(styleMap, mapFragment.getActivity()).build()
-			: entry.lastStyle;
-		boolean patterned = effectiveStyle != null
-			&& (effectiveStyle.texture != null || effectiveStyle.stipple != 0);
-
-		if (patterned && jtsCoordinates != null && jtsCoordinates.length > 0) {
-			// Patterned entries render as ONE drawable spanning the whole
-			// polyline (see drawSegments) — keep the texture/dash length
-			// accumulating continuously by rebuilding that drawable with
-			// the new coordinates instead of appending per-segment
-			// drawables (which would restart the pattern at each segment).
-			entry.jtsCoordinates = jtsCoordinates;
-			for (LineDrawable d : entry.drawables) {
-				drawableToEntry.remove(d);
-				layer.remove(d);
-			}
-			entry.drawables.clear();
-			drawSegments(jtsCoordinates, effectiveStyle, entry.pathUuid, layer, entry);
-		} else if (appendOnly) {
-			appendSegments(entry, jtsCoordinates, layer);
-			entry.jtsCoordinates = jtsCoordinates;
+		// The style after this update. Without a paint the entry keeps the
+		// one it was last drawn with.
+		Style style;
+		if (styleMap != null) {
+			style = shareStyle(getStyleBuilder(styleMap, mapFragment.getActivity()).build());
+		} else if (entry.lastStyle != null) {
+			style = entry.lastStyle;
 		} else {
-			// Remove old drawables.
-			for (LineDrawable d : entry.drawables) {
-				drawableToEntry.remove(d);
-				layer.remove(d);
-			}
-			entry.drawables.clear();
-
-			// Redraw with the new coordinates (if provided).
-			if (jtsCoordinates != null && jtsCoordinates.length > 0) {
-				entry.jtsCoordinates = jtsCoordinates;
-
-				// Parse new style, or reuse the style the entry was last
-				// drawn with when this update carries no paint.
-				Style style = effectiveStyle != null
-					? effectiveStyle
-					: Style.builder().build();
-
-				drawSegments(jtsCoordinates, style, entry.pathUuid, layer, entry);
-			}
+			style = shareStyle(Style.builder().build());
 		}
 
-		layer.update();
+		// What is drawn already stays when the new coordinates only append
+		// points, or none at all. Anchored entries are excluded: their stored
+		// coordinates mutate per frame, so a comparison would be meaningless.
+		boolean keepsDrawables = !anchored
+			&& !wasAnchored
+			&& style == entry.lastStyle
+			&& !entry.drawables.isEmpty()
+			&& jtsCoordinates != null
+			&& startsWith(jtsCoordinates, entry.jtsCoordinates);
+
+		if (keepsDrawables && jtsCoordinates.length == entry.jtsCoordinates.length) {
+			// Nothing to draw. Drawing it again would also draw all tiles of
+			// the 3D ground below it again. Elevations may have changed.
+			entry.jtsCoordinates = jtsCoordinates;
+		} else {
+			// In one step for the layer's worker thread, so that the line
+			// never is missing, and never has anchors that don't match its
+			// drawables (see updateAnchoredEntries).
+			synchronized (layer) {
+				entry.anchors.clear();
+				entry.anchors.addAll(anchors);
+				if (keepsDrawables && !isPatterned(style)) {
+					appendSegments(entry, jtsCoordinates, layer);
+				} else {
+					redraw(entry, jtsCoordinates, style, layer);
+				}
+			}
+			layer.update();
+		}
 
 		// Keep the per-frame anchor updater bound exactly while some entry
 		// is anchored.
@@ -403,54 +410,89 @@ public class PathLayerManager extends LayerManager<PathLayerManager.PathEntry> {
 	}
 
 	/**
-	 * True when every coordinate in {@code oldCoords} equals the coordinate
-	 * at the same index in {@code newCoords} (exact x/y/z comparison) —
-	 * i.e. {@code newCoords} only appended points.
+	 * True when {@code coords} has the same positions as {@code start} at its
+	 * beginning. Elevations are not compared, they are not drawn.
 	 */
-	private static boolean sameCoordinatePrefix(
-		@NonNull Coordinate[] oldCoords,
-		@NonNull Coordinate[] newCoords
+	private static boolean startsWith(
+		@NonNull Coordinate[] coords,
+		@NonNull Coordinate[] start
 	) {
-		if (newCoords.length < oldCoords.length) {
+		if (coords.length < start.length) {
 			return false;
 		}
-		for (int i = 0; i < oldCoords.length; i++) {
-			Coordinate a = oldCoords[i];
-			Coordinate b = newCoords[i];
-			if (a == null || b == null || a.x != b.x || a.y != b.y || a.z != b.z) {
+		for (int i = 0; i < start.length; i++) {
+			Coordinate a = start[i];
+			Coordinate b = coords[i];
+			if (a == null || b == null || a.x != b.x || a.y != b.y) {
 				return false;
 			}
 		}
 		return true;
 	}
 
+	private static boolean isPatterned(@NonNull Style style) {
+		return style.texture != null || style.stipple != 0;
+	}
+
 	/**
-	 * Adds LineDrawable segments for the coordinates appended to
-	 * {@code entry.jtsCoordinates} — the existing drawables stay untouched,
-	 * so the path grows without a teardown/rebuild (no flicker).
+	 * Replaces all drawables of the entry. Without coordinates it has none
+	 * afterwards. Must be called while holding the layer's monitor.
+	 */
+	private void redraw(
+		@NonNull PathEntry entry,
+		@Nullable Coordinate[] jtsCoordinates,
+		@NonNull Style style,
+		@NonNull VectorLayer layer
+	) {
+		List<LineDrawable> previous = new ArrayList<>(entry.drawables);
+		entry.drawables.clear();
+		try {
+			if (jtsCoordinates != null && jtsCoordinates.length > 0) {
+				entry.jtsCoordinates = jtsCoordinates;
+				drawSegments(jtsCoordinates, style, entry.pathUuid, layer, entry);
+			}
+		} finally {
+			// Nothing refers to them anymore, they would stay on the map.
+			for (LineDrawable drawable : previous) {
+				drawableToEntry.remove(drawable);
+				layer.remove(drawable);
+			}
+		}
+	}
+
+	/**
+	 * Draws the coordinates appended to {@code entry.jtsCoordinates}. Only the
+	 * last chunk is replaced, until it is full, so a line that grows point by
+	 * point (e.g. a track recording) has as few drawables as one that was
+	 * drawn at once. Must be called while holding the layer's monitor: the
+	 * worker thread sees either the old or the new chunk, so nothing flickers.
 	 */
 	private void appendSegments(
 		@NonNull PathEntry entry,
 		@NonNull Coordinate[] jtsCoordinates,
-		@NonNull VectorLayer vectorLayer
+		@NonNull VectorLayer layer
 	) {
-		Style style = entry.lastStyle != null
-			? entry.lastStyle
-			: Style.builder().build();
 		int oldLength = entry.jtsCoordinates.length;
-		for (int i = oldLength; i < jtsCoordinates.length; i++) {
-			// New segment from the previously last point (i - 1) to i.
-			double[] segment = new double[4];
-			segment[0] = jtsCoordinates[i].x;
-			segment[1] = jtsCoordinates[i].y;
-			segment[2] = jtsCoordinates[i - 1].x;
-			segment[3] = jtsCoordinates[i - 1].y;
-			LineDrawable drawable = new LineDrawable(segment, style);
-			vectorLayer.add(drawable);
-			drawableToEntry.put(drawable, entry.pathUuid);
-			drawable.setPriority(entry.positionIndex);
-			entry.drawables.add(drawable);
+		// A subclass may have replaced the drawables with its own.
+		LineDrawable unfinished = entry.lastChunk != null
+			&& entry.drawables.get(entry.drawables.size() - 1) == entry.lastChunk
+			&& oldLength - entry.lastChunkStart < CHUNK_POINTS
+			? entry.lastChunk
+			: null;
+		drawChunks(
+			jtsCoordinates,
+			unfinished != null ? entry.lastChunkStart : Math.max(0, oldLength - 1),
+			entry.lastStyle,
+			entry.pathUuid,
+			layer,
+			entry
+		);
+		if (unfinished != null) {
+			entry.drawables.remove(unfinished);
+			drawableToEntry.remove(unfinished);
+			layer.remove(unfinished);
 		}
+		entry.jtsCoordinates = jtsCoordinates;
 	}
 
 	@Nullable
@@ -469,9 +511,8 @@ public class PathLayerManager extends LayerManager<PathLayerManager.PathEntry> {
 				x, y, entry.gestureScreenDistance);
 
 		for (LineDrawable drawable : entry.drawables) {
-			// Use distance() instead of buffer(d).contains() — see
-			// VectorLayer.containsGetResponse for rationale.
-			if (drawable.getGeometry().distance(point) <= threshold) {
+			// See VectorLayer.containsGetResponse for rationale.
+			if (drawable.getGeometry().isWithinDistance(point, threshold)) {
 				org.locationtech.jts.geom.Coordinate nearest = ScreenHit.nearest(
 					mapView.map().viewport(), drawable.getGeometry(), point, x, y, entry.gestureScreenDistance);
 				if (nearest == null) {
@@ -525,6 +566,7 @@ public class PathLayerManager extends LayerManager<PathLayerManager.PathEntry> {
 	) throws Exception {
 		CreateResult<PathEntry> result = super.create(entryUuid, fragmentUuid, params,
 			mapFragment, contentResolver, reactContext);
+		trackGestures(entryUuid, result.entry.supportsGestures);
 		syncGestureSupport();
 		return result;
 	}
@@ -532,6 +574,7 @@ public class PathLayerManager extends LayerManager<PathLayerManager.PathEntry> {
 	@Override
 	public void remove(@NonNull String entryUuid) {
 		super.remove(entryUuid);
+		trackGestures(entryUuid, false);
 		syncGestureSupport();
 		unregisterScreenAnchorFrameCallback();
 	}
@@ -683,8 +726,8 @@ public class PathLayerManager extends LayerManager<PathLayerManager.PathEntry> {
 			if (!changed) {
 				continue;
 			}
-			int pointCount = entry.jtsCoordinates.length;
 			synchronized (layer) {
+				int pointCount = entry.jtsCoordinates.length;
 				for (ScreenAnchorPoint anchor : entry.anchors) {
 					int i = anchor.index;
 					if (i < 0 || i >= pointCount) {
@@ -800,8 +843,10 @@ public class PathLayerManager extends LayerManager<PathLayerManager.PathEntry> {
 			}
 			try {
 				// super.create — the per-item syncGestureSupport override is
-				// hoisted to once per batch below (O(n) instead of O(n²)).
-				super.create( entryUuid, fragmentUuid, allParams[i], mapFragment, contentResolver, reactContext );
+				// hoisted to once per batch below.
+				CreateResult<PathEntry> result = super.create(
+					entryUuid, fragmentUuid, allParams[i], mapFragment, contentResolver, reactContext );
+				trackGestures( entryUuid, result.entry.supportsGestures );
 			} catch ( Exception e ) {
 				errors[i] = errorMessage(e);
 			}
@@ -847,6 +892,7 @@ public class PathLayerManager extends LayerManager<PathLayerManager.PathEntry> {
 				// super.remove — per-item syncGestureSupport hoisted to
 				// once per batch below.
 				super.remove( uuid );
+				trackGestures( uuid, false );
 			} catch ( Exception e ) {
 				resultItem.putString( "error", errorMessage(e) );
 			}
@@ -908,7 +954,8 @@ public class PathLayerManager extends LayerManager<PathLayerManager.PathEntry> {
 	 * Applies sparse drawable priorities to entries of a shared fragment.
 	 * Only the listed entries are touched — the JS scene emits O(changed)
 	 * assignments per mutation. The upstream VectorLayer sorts drawables by
-	 * getPriority() on every frame, so no explicit re-sort is needed.
+	 * getPriority() when it prepares them, which it doesn't do by itself while
+	 * the map stands still, so it is asked to.
 	 *
 	 * @return true when the fragment exists and the assignments were applied;
 	 *         false when the fragment is missing (the caller must REJECT so
@@ -938,6 +985,7 @@ public class PathLayerManager extends LayerManager<PathLayerManager.PathEntry> {
 				drawable.setPriority( priority );
 			}
 		}
+		layer.update();
 		scheduleUpdate();
 		return true;
 	}
@@ -946,6 +994,7 @@ public class PathLayerManager extends LayerManager<PathLayerManager.PathEntry> {
 		PathEntry entry = entries.get(entryUuid);
 		if (entry != null) {
 			entry.supportsGestures = supportsGestures;
+			trackGestures(entryUuid, supportsGestures);
 			syncGestureSupport();
 		}
 	}
@@ -961,14 +1010,19 @@ public class PathLayerManager extends LayerManager<PathLayerManager.PathEntry> {
 	 * the entry lifecycle.
 	 */
 	protected void syncGestureSupport() {
-		boolean hasAny = false;
-		for (PathEntry entry : entries.values()) {
-			if (entry.supportsGestures) {
-				hasAny = true;
-				break;
-			}
+		applyGestureSupport(!gestureEntries.isEmpty());
+	}
+
+	/**
+	 * Remembers which entries have gesture handlers, so that
+	 * {@link #syncGestureSupport} doesn't go through all entries each time.
+	 */
+	private void trackGestures(@NonNull String entryUuid, boolean supportsGestures) {
+		if (supportsGestures) {
+			gestureEntries.add(entryUuid);
+		} else {
+			gestureEntries.remove(entryUuid);
 		}
-		applyGestureSupport(hasAny);
 	}
 
 	public void updateGestureScreenDistance(@NonNull String entryUuid, float distance) {
@@ -1157,6 +1211,54 @@ public class PathLayerManager extends LayerManager<PathLayerManager.PathEntry> {
 	}
 
 	/**
+	 * Returns the one instance that all entries with this style share. vtm
+	 * starts a new bucket, so a new draw call, whenever the instance changes
+	 * from one drawable to the next. Styles are immutable.
+	 *
+	 * <p>Compares the built style and not the paint it came from, so it stays
+	 * right when a subclass overrides {@link #getStyleBuilder}.</p>
+	 */
+	@NonNull
+	private Style shareStyle(@NonNull Style style) {
+		List<Object> key = styleKey(style);
+		synchronized (sharedStyles) {
+			Style shared = sharedStyles.get(key);
+			if (shared == null) {
+				sharedStyles.put(key, style);
+				shared = style;
+			}
+			return shared;
+		}
+	}
+
+	/** All fields of a style. */
+	@NonNull
+	static List<Object> styleKey(@NonNull Style style) {
+		return Arrays.<Object>asList(
+			style.strokeWidth,
+			style.strokeColor,
+			style.fillColor,
+			style.fillAlpha,
+			style.buffer,
+			style.scalingZoomLevel,
+			style.generalization,
+			style.cap,
+			style.fixed,
+			style.strokeIncrease,
+			style.blur,
+			style.stipple,
+			style.stippleColor,
+			style.stippleWidth,
+			style.texture,
+			style.dropDistance,
+			style.textureRepeat,
+			style.heightOffset,
+			style.randomOffset,
+			style.transparent
+		);
+	}
+
+	/**
 	 * Mirrors {@code LayerPath.readableArrayToJtsCoordinates}.
 	 */
 		@NonNull
@@ -1179,14 +1281,19 @@ public class PathLayerManager extends LayerManager<PathLayerManager.PathEntry> {
 	}
 
 	/**
-	 * Draws LineDrawable segments onto the shared VectorLayer.
-	 * Mirrors {@code LayerPath.drawLineForCoordinates}.
+	 * Draws the line onto the shared VectorLayer.
 	 *
-	 * Patterned styles (texture / stipple) are drawn as ONE drawable
+	 * <p>Plain styles get one drawable per {@link #CHUNK_POINTS} points.
+	 * Neighbouring chunks share their end point.</p>
+	 *
+	 * <p>Entries with screen-anchored points get one drawable per segment,
+	 * with reversed coordinates: {@link #updateAnchoredEntries} moves single
+	 * points and relies on that.</p>
+	 *
+	 * <p>Patterned styles (texture / stipple) are drawn as ONE drawable
 	 * spanning all coordinates: the engine accumulates the texture/dash
-	 * length per drawable, so per-segment drawables would restart the
-	 * pattern at every segment and crumble at low zoom (segments shorter
-	 * than the pattern period on screen).
+	 * length per drawable, so the pattern would restart at every further
+	 * one.</p>
 	 */
 	protected void drawSegments(
 		@NonNull Coordinate[] jtsCoordinates,
@@ -1196,44 +1303,90 @@ public class PathLayerManager extends LayerManager<PathLayerManager.PathEntry> {
 		@NonNull PathEntry entry
 	) {
 		entry.lastStyle = style;
+		entry.lastChunk = null;
 
-		if (style.texture != null || style.stipple != 0) {
+		if (isPatterned(style)) {
 			double[] coords = new double[jtsCoordinates.length * 2];
 			int c = 0;
 			for (Coordinate jts : jtsCoordinates) {
 				coords[c++] = jts.x;
 				coords[c++] = jts.y;
 			}
-			LineDrawable drawable = new LineDrawable(coords, style);
-			vectorLayer.add(drawable);
-			drawableToEntry.put(drawable, entryUuid);
-			drawable.setPriority(entry.positionIndex);
-			entry.drawables.add(drawable);
+			addDrawable(new LineDrawable(coords, style), entryUuid, vectorLayer, entry);
 			return;
 		}
 
-		for (int i = 0; i < jtsCoordinates.length; i++) {
-			if (i != 0) {
-				double[] segment = new double[4];
-				segment[0] = jtsCoordinates[i].x;
-				segment[1] = jtsCoordinates[i].y;
-				segment[2] = jtsCoordinates[i - 1].x;
-				segment[3] = jtsCoordinates[i - 1].y;
-				LineDrawable drawable = new LineDrawable(segment, style);
-				vectorLayer.add(drawable);
-				drawableToEntry.put(drawable, entryUuid);
-				// Set priority so the upstream VectorLayer's built-in
-				// Comparator (which sorts by getPriority() every frame)
-				// renders drawables in JSX tree order.
-				drawable.setPriority(entry.positionIndex);
-				entry.drawables.add(drawable);
-			}
+		if (entry.anchors.isEmpty()) {
+			drawChunks(jtsCoordinates, 0, style, entryUuid, vectorLayer, entry);
+			return;
 		}
 
-		// Drawable ordering: each LineDrawable's priority was set to the entry's
-		// positionIndex above. The upstream VectorLayer sorts tmpDrawables by
-		// getPriority() on every frame before rendering, so JSX tree order
-		// determines paint order automatically.
+		for (int i = 1; i < jtsCoordinates.length; i++) {
+			double[] segment = new double[4];
+			segment[0] = jtsCoordinates[i].x;
+			segment[1] = jtsCoordinates[i].y;
+			segment[2] = jtsCoordinates[i - 1].x;
+			segment[3] = jtsCoordinates[i - 1].y;
+			addDrawable(new LineDrawable(segment, style), entryUuid, vectorLayer, entry);
+		}
+	}
+
+	/** Draws a plain line from the coordinate at {@code start} to its end. */
+	private void drawChunks(
+		@NonNull Coordinate[] jtsCoordinates,
+		int start,
+		@NonNull Style style,
+		@NonNull String entryUuid,
+		@NonNull VectorLayer vectorLayer,
+		@NonNull PathEntry entry
+	) {
+		int last = jtsCoordinates.length - 1;
+		for (int from = start; from < last; from += CHUNK_POINTS - 1) {
+			int to = Math.min(from + CHUNK_POINTS - 1, last);
+			LineDrawable chunk = new LineDrawable(toLonLat(jtsCoordinates, from, to), style);
+			addDrawable(chunk, entryUuid, vectorLayer, entry);
+			entry.lastChunk = chunk;
+			entry.lastChunkStart = from;
+		}
+	}
+
+	/**
+	 * The positions from index {@code from} to {@code to}, both included.
+	 * Repeated positions are left out: vtm can't tell the direction of a line
+	 * between two equal points and would draw its ends without a width.
+	 */
+	@NonNull
+	private static double[] toLonLat(@NonNull Coordinate[] jtsCoordinates, int from, int to) {
+		double[] lonLat = new double[(to - from + 1) * 2];
+		int length = 0;
+		for (int i = from; i <= to; i++) {
+			Coordinate c = jtsCoordinates[i];
+			if (length > 0 && lonLat[length - 2] == c.x && lonLat[length - 1] == c.y) {
+				continue;
+			}
+			lonLat[length++] = c.x;
+			lonLat[length++] = c.y;
+		}
+		if (length == 2) {
+			// All the same. A line needs two points, vtm doesn't draw this one.
+			lonLat[length++] = lonLat[0];
+			lonLat[length++] = lonLat[1];
+		}
+		return length == lonLat.length ? lonLat : Arrays.copyOf(lonLat, length);
+	}
+
+	private void addDrawable(
+		@NonNull LineDrawable drawable,
+		@NonNull String entryUuid,
+		@NonNull VectorLayer vectorLayer,
+		@NonNull PathEntry entry
+	) {
+		// The upstream VectorLayer sorts by getPriority() each time it prepares
+		// the drawables, so JSX tree order determines paint order.
+		drawable.setPriority(entry.positionIndex);
+		drawableToEntry.put(drawable, entryUuid);
+		entry.drawables.add(drawable);
+		vectorLayer.add(drawable);
 	}
 
 	private void addResponseData(
@@ -1335,6 +1488,7 @@ public class PathLayerManager extends LayerManager<PathLayerManager.PathEntry> {
 			ScreenAnchorRegistry.unregister(nativeNodeHandle, screenAnchorFrameCallback);
 		}
 		drawableToEntry.clear();
+		gestureEntries.clear();
 		super.destroy();
 	}
 }

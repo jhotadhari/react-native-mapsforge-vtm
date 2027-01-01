@@ -138,6 +138,21 @@ max-wait pattern). Native side: `LayerPath.updateLayers` loops `PathLayerManager
 which calls `update()` per item (per-item error capture) and coalesces the `scheduleUpdate()`.
 A null `update()` (entry gone — a benign update/remove race) is logged, not errored.
 
+### Path drawables
+
+vtm searches, sorts and converts all visible drawables again while the map moves, and starts a new
+draw call whenever the `Style` instance changes. So `PathLayerManager`:
+
+- draws a plain line in chunks of `CHUNK_POINTS`, which share their end point. Lines with
+  screen-anchored points have one drawable per segment with reversed coordinates
+  (`updateAnchoredEntries` relies on the index), patterned lines have a single one.
+- fills up the last chunk when a line grows, and does nothing when neither positions nor style changed.
+- replaces drawables while holding the layer's monitor, so the worker thread never sees half a line.
+- shares `Style` instances (`shareStyle`). `styleKey` must have all fields of `Style`.
+
+On the 3D ground a tile is drawn again when the stamp of a drawable in it changed
+(`VectorLayer.getStamp`, by style instance, priority and positions).
+
 ### Marker sort direction
 
 Markers inside a shared `ItemizedLayer` fragment are ordered by **ascending** `positionIndex`
