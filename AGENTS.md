@@ -185,7 +185,8 @@ createMapHandle(handle)
 (which needs the JS-side `scene` to build the scene-plan snapshot).
 
 `createMapHandleRegistry()` returns a `{ wire, unwire, getHandle, requireHandle }` singleton; the
-React side wires the handle in a `useEffect`, non-React code calls `requireHandle()`.
+React side wires the handle in a `useEffect` and passes it to `unwire(handle)` in the cleanup (a new React tree
+can wire before the old one cleans up), non-React code calls `requireHandle()`.
 
 ### JS-side elevation enrichment
 

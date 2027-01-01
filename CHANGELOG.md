@@ -42,6 +42,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **Map handle lost after a new activity** — `createMapHandleRegistry()`:
+  `unwire()` takes the handle it belongs to and then leaves a newer one wired.
+  Pass it in your cleanup, otherwise the old React tree can remove the handle
+  of the new one. See [createMapHandle](docs/api/create-map-handle.md).
 - **Elevation files in zips** — altitude and 3D terrain did not find a `.hgt`
   file that was in a folder inside a zip.
 - **Holes in `LayerMBTilesBitmap`** — above the last zoom level of the file the
