@@ -88,7 +88,7 @@ false (ocean, missing tile), avoiding pointless retries.
 | Method | Signature | Description |
 |---|---|---|
 | `pruneTileMemoryCache` | `(maxTiles: number) => Promise<void>` | Reduce the in-memory tile cache of every tile layer to `maxTiles`, dropping the tiles farthest from the map position first |
-| `clearTileMemoryCache` | `() => Promise<void>` | Empty the in-memory tile caches of all tile layers |
+| `clearTileMemoryCache` | `() => Promise<void>` | Empty the in-memory tile caches of all tile layers. The visible tiles are loaded again, on a paused map after it is resumed |
 
 Caches on disk are not touched. The upload buffers of the GL thread are shared
 by all maps and have their own functions: `setNativeBufferPoolLimit(maxBytes)`

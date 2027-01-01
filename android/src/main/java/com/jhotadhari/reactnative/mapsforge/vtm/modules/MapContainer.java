@@ -388,13 +388,18 @@ public class MapContainer extends NativeMapContainerSpec {
 				Utils.promiseRejectMapViewGone( promise ); return;
 			}
 
-			// Map.clearTileMemoryCache posts to the map/main thread when
-			// called from a background thread.
-			mapView.map().clearTileMemoryCache();
-			// The layers look for missing tiles only when the map has moved. Without this, a map
-			// that is cleared in the background stays empty after coming back.
-			mapView.map().clearMap();
-			promise.resolve( null );
+			// Both in one go on the map's thread, so that no frame comes in between.
+			UiThreadUtil.runOnUiThread( () -> {
+				try {
+					mapView.map().clearTileMemoryCache();
+					// The layers look for missing tiles only when the map has moved. Without this, a
+					// map that is cleared in the background stays empty after coming back.
+					mapView.map().clearMap();
+					promise.resolve( null );
+				} catch ( Exception e ) {
+					Utils.promiseReject( promise, e.getMessage() );
+				}
+			} );
 		} catch ( Exception e ) {
 			e.printStackTrace();
 			Utils.promiseReject( promise, e.getMessage() );

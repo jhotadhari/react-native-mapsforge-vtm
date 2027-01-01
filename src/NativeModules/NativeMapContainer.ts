@@ -196,7 +196,8 @@ export interface Spec extends TurboModule {
 	pruneTileMemoryCache(params: PruneTileMemoryCacheParams): Promise<void>;
 	/**
 	 * Clear the in-memory tile caches of all tile layers (bitmaps and
-	 * GL resources). On-disk caches are untouched.
+	 * GL resources). A visible map loads its tiles again, a paused one
+	 * when it is resumed. On-disk caches are untouched.
 	 */
 	clearTileMemoryCache(params: ClearTileMemoryCacheParams): Promise<void>;
 	triggerEvent(params: TriggerParams): void;
