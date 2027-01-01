@@ -42,6 +42,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **Empty map after `clearTileMemoryCache` of the map handle** — the tiles were
+  only loaded again when the map was moved.
 - **Elevation files in zips** — altitude and 3D terrain did not find a `.hgt`
   file that was in a folder inside a zip.
 - **Holes in `LayerMBTilesBitmap`** — above the last zoom level of the file the
