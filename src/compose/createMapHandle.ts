@@ -308,8 +308,9 @@ export function createMapHandle(nativeNodeHandle: number) {
  *
  * // In AppView (React):
  * useEffect(() => {
- *     if (handle) mapRegistry.wire(handle);
- *     return () => mapRegistry.unwire();
+ *     if (!handle) return;
+ *     mapRegistry.wire(handle);
+ *     return () => mapRegistry.unwire(handle);
  * }, [handle]);
  *
  * // In a thunk:
@@ -319,16 +320,32 @@ export function createMapHandle(nativeNodeHandle: number) {
  */
 export function createMapHandleRegistry() {
 	let _handle: ReturnType<typeof createMapHandle> | null = null;
+	let _nativeNodeHandle: number | null = null;
 
 	return {
 		/** Wire (or re-wire) the registry with a new native node handle. */
 		wire(nativeNodeHandle: number) {
 			_handle = createMapHandle(nativeNodeHandle);
+			_nativeNodeHandle = nativeNodeHandle;
 		},
 
-		/** Unwire and release the handle. */
-		unwire() {
+		/**
+		 * Unwire and release the handle.
+		 *
+		 * Pass the handle you wired when cleaning up: a new React tree (for
+		 * example after Android recreates the activity) can wire before the
+		 * old one cleans up. Then nothing happens. Without an argument any
+		 * handle is released.
+		 */
+		unwire(nativeNodeHandle?: number) {
+			if (
+				nativeNodeHandle !== undefined &&
+				nativeNodeHandle !== _nativeNodeHandle
+			) {
+				return;
+			}
 			_handle = null;
+			_nativeNodeHandle = null;
 		},
 
 		/**

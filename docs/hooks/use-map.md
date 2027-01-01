@@ -307,6 +307,7 @@ await handle.flyTo({ center: [13.405, 52.52] });
 // Singleton pattern — wire from React, consume from non-React:
 const registry = createMapHandleRegistry();
 // ... in a useEffect: registry.wire(handle)
+// ... in its cleanup: registry.unwire(handle)
 // ... in a thunk: registry.requireHandle().panTo([lng, lat])
 ```
 

@@ -1,7 +1,7 @@
 /**
  * External dependencies
  */
-import { useMemo, useState, type FC } from 'react';
+import { useEffect, useMemo, useState, type FC } from 'react';
 import { View, Text, Button } from 'react-native';
 import {
 	createMapHandleRegistry,
@@ -116,12 +116,13 @@ const ExampleComponent: FC<{
 	const [status, setStatus] = useState('Ready');
 
 	// Wire the registry when the map's nativeNodeHandle is available.
-	useMemo(() => {
-		if (nativeNodeHandle) {
-			mapRegistry.wire(nativeNodeHandle);
+	useEffect(() => {
+		if (!nativeNodeHandle) {
+			return;
 		}
+		mapRegistry.wire(nativeNodeHandle);
 		return () => {
-			mapRegistry.unwire();
+			mapRegistry.unwire(nativeNodeHandle);
 		};
 	}, [nativeNodeHandle]);
 

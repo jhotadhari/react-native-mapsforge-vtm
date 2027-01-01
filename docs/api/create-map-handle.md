@@ -105,8 +105,9 @@ export const mapRegistry = createMapHandleRegistry();
 
 // React side — wire the handle when the map mounts:
 useEffect(() => {
-  if (handle) mapRegistry.wire(handle);
-  return () => mapRegistry.unwire();
+  if (!handle) return;
+  mapRegistry.wire(handle);
+  return () => mapRegistry.unwire(handle);
 }, [handle]);
 
 // Non-React side — use in thunks, services, etc.:
@@ -116,12 +117,16 @@ const h = mapRegistry.getHandle();       // null if not wired
 await enrichCoordinatesWithElevation(coords, h);
 ```
 
+Pass the handle to `unwire()` in the cleanup. When Android recreates the
+activity, the new React tree can wire its handle before the old one cleans up,
+and a bare `unwire()` would remove the new handle.
+
 ### Methods
 
 | Method | Returns | Description |
 |---|---|---|
 | `wire(nativeNodeHandle)` | `void` | Wire (or re-wire) the registry with a new native node handle |
-| `unwire()` | `void` | Release the handle (sets internal ref to null) |
+| `unwire(nativeNodeHandle?)` | `void` | Release the handle. With an argument, only if that one is still wired |
 | `getHandle()` | `ReturnType<typeof createMapHandle> \| null` | Nullable — use when the caller can degrade gracefully |
 | `requireHandle()` | `ReturnType<typeof createMapHandle>` | Throws if not yet wired — use when a handle is required |
 
