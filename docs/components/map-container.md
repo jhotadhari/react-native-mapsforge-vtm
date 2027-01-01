@@ -53,9 +53,10 @@ Set initial tilt, bearing, or roll values, and constrain their ranges:
 
 - The props don't tilt the map: use `tilt` or `useMap().easeTo({ tilt: 50 })`.
 - Terrain and globe together take about 100 MB of graphics memory after the
-  start, and up to about 400 MB more than without them after a long tour (Pixel 6
-  Pro, two vector maps and hillshading). The textures of the ground are freed
-  when the props are switched off, and while the app is paused.
+  start, and about 40 to 90 MB more than without them in the same movements
+  (measured on a phone with vector maps). A tilted map takes the most graphics
+  memory, also without terrain. The textures of the ground are freed when the
+  props are switched off, and while the app is paused.
 - Buildings are not drawn with terrain, nor on the globe.
 - A globe without terrain costs nothing while zoomed in: up from about zoom 7 the
   map is drawn as without it.
