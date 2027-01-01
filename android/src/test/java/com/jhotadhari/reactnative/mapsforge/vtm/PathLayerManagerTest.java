@@ -1057,6 +1057,8 @@ public class PathLayerManagerTest {
         updatePath(mgr, "path", pathParams(line(11), null));
         updatePath(mgr, "path", pathParams(new double[][]{{1, 2}, {3, 4}}, null));
         assertEquals(1, addedDrawables.size());
+        // tearDown removes the line itself.
+        doNothing().when(mockVectorLayer).remove(any(Drawable.class));
     }
 
     @Test
