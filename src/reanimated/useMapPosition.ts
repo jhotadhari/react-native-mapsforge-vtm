@@ -36,7 +36,7 @@ export interface MapPositionSharedValues {
 	 *
 	 * Activates the native shared-value bridge: native creates
 	 * Synchronizable primitives, writes position data directly into them
-	 * from the render thread at 60fps, and a worklet poller reads them
+	 * from the UI thread at 60fps, and a worklet poller reads them
 	 * each frame with zero bridge crossings.
 	 *
 	 * When reanimated is not installed, this is a no-op — the hook falls

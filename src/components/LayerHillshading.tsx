@@ -15,6 +15,7 @@ import type { ErrorBase } from '../types';
 import useLayerAnchor from '../compose/useLayerAnchor';
 import useSceneUuidBinding from '../compose/useSceneUuidBinding';
 import useNativeLayerLifecycle from '../compose/useNativeLayerLifecycle';
+import useLatestCallback from '../compose/useLatestCallback';
 import reportNativeError from '../reportNativeError';
 import MapHandleContext from '../context/MapHandleContext';
 
@@ -81,20 +82,41 @@ const LayerHillshading = ({
 	cacheDirChild,
 	recycleEvictedBitmaps,
 	hgtMemoryCacheMaxMb,
-	onCreate,
-	onRemove,
-	onChange,
-	onError,
+	onCreate: onCreateProp,
+	onRemove: onRemoveProp,
+	onChange: onChangeProp,
+	onError: onErrorProp,
 }: LayerHillshadingProps) => {
 	const { nativeNodeHandle } = useContext(MapHandleContext);
+	const onCreate = useLatestCallback(onCreateProp);
+	const onRemove = useLatestCallback(onRemoveProp);
+	const onChange = useLatestCallback(onChangeProp);
+	const onError = useLatestCallback(onErrorProp);
 
 	const { uid: anchorUid, element: anchorElement } = useLayerAnchor({
 		kind: 'layer',
 	});
 
-	const { uuid, triggerCreate, triggerRemove } = useNativeLayerLifecycle({
+	// Baked in at construction, so a change needs a new native layer. By value:
+	// see recreateKey of the hook.
+	const shadingAlgorithmOptionsKey = JSON.stringify(shadingAlgorithmOptions);
+	const recreateKey = JSON.stringify([
+		hgtDirPath,
+		zoomMin,
+		zoomMax,
+		shadingAlgorithm,
+		magnitude,
+		cacheSize,
+		cacheDirBase,
+		cacheDirChild,
+		recycleEvictedBitmaps,
+		hgtMemoryCacheMaxMb,
+		shadingAlgorithmOptionsKey,
+	]);
+
+	const { uuid } = useNativeLayerLifecycle({
 		enabled: !!nativeNodeHandle && !!hgtDirPath,
-		create: ({ triggerOnCreate, triggerOnChange }) => {
+		create: ({ triggerOnCreate, triggerOnChange, isCurrent }) => {
 			if (!nativeNodeHandle || !hgtDirPath) {
 				return Promise.reject<string>({
 					userInfo: {
@@ -135,6 +157,10 @@ const LayerHillshading = ({
 					hgtMemoryCacheMaxMb,
 				}),
 			}).then((newUuid) => {
+				// Replaced meanwhile: the hook removes it, and nobody hears of it.
+				if (isCurrent && !isCurrent()) {
+					return newUuid;
+				}
 				triggerOnCreate && onCreate
 					? onCreate({ nativeNodeHandle, uuid: newUuid })
 					: null;
@@ -144,7 +170,7 @@ const LayerHillshading = ({
 				return newUuid;
 			});
 		},
-		remove: (currentUuid, { triggerOnRemove }) => {
+		remove: (currentUuid, { triggerOnRemove, isUnmounted }) => {
 			if (!nativeNodeHandle) {
 				return Promise.resolve(false);
 			}
@@ -153,7 +179,7 @@ const LayerHillshading = ({
 				uuid: currentUuid,
 			})
 				.then((removedUuid) => {
-					triggerOnRemove && onRemove
+					(triggerOnRemove || isUnmounted?.()) && onRemove
 						? onRemove({ nativeNodeHandle, uuid: removedUuid })
 						: null;
 					return true;
@@ -164,6 +190,7 @@ const LayerHillshading = ({
 				});
 		},
 		onError,
+		recreateKey,
 	});
 
 	useSceneUuidBinding(anchorUid, uuid);
@@ -190,35 +217,6 @@ const LayerHillshading = ({
 		nativeNodeHandle,
 		uuid,
 		onError,
-	]);
-
-	// There's no native "update in place" for these -- changing any of them requires tearing down
-	// and recreating the layer. triggerRemove resets uuid to null on success, which is what lets
-	// the hook's own mount logic re-trigger creation via triggerCreate below.
-	const shadingAlgorithmOptionsKey = JSON.stringify(shadingAlgorithmOptions);
-	useEffect(() => {
-		triggerRemove({ triggerOnRemove: false }).then((success) => {
-			if (success) {
-				triggerCreate({
-					triggerOnCreate: false,
-					triggerOnChange: true,
-				});
-			}
-		});
-	}, [
-		hgtDirPath,
-		zoomMin,
-		zoomMax,
-		shadingAlgorithm,
-		magnitude,
-		cacheSize,
-		cacheDirBase,
-		cacheDirChild,
-		recycleEvictedBitmaps,
-		hgtMemoryCacheMaxMb,
-		shadingAlgorithmOptionsKey,
-		triggerRemove,
-		triggerCreate,
 	]);
 
 	return anchorElement;

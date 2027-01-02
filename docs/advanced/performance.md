@@ -97,7 +97,7 @@ for reads. Requires `react-native-reanimated >= 3.0.0`.
 ### Native shared-value bridge (zero bridge crossings)
 
 When `activateNativeBridge(handle)` is called, position data flows directly
-from the vtm render thread into reanimated primitives — the JS bridge is
+from the UI thread, once per vtm frame, into reanimated primitives — the JS bridge is
 bypassed entirely. A worklet poller on the UI thread reads those primitives
 each frame and updates standard `SharedValue` objects at true 60fps.
 

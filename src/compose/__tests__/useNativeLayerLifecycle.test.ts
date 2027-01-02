@@ -3,10 +3,7 @@
  * resolutions must not clobber the tracked uuid (the zombie-entry bug), and
  * unmount must always clean up the newest native resource.
  *
- * React 19 has no react-test-renderer, so the tests run the hook against a
- * minimal React emulation: per-hook slots for useState/useRef/useCallback/
- * useEffect with render-scheduled flushes and mount-order effect cleanups —
- * enough semantics to drive the hook's state machine deterministically.
+ * The hook runs in the minimal React emulation of `__fixtures__/reactHarness`.
  */
 
 import useNativeLayerLifecycle, {
@@ -14,200 +11,41 @@ import useNativeLayerLifecycle, {
 	type RemoveFlags,
 } from '../useNativeLayerLifecycle';
 
-// ── Minimal React emulation ─────────────────────────────────────────────
+import {
+	deferred,
+	flushMicrotasks,
+	renderHook,
+} from '../../__fixtures__/reactHarness';
 
-type StateSlot = { value: unknown; setter: (next: unknown) => void };
-type RefSlot = { current: unknown };
-type CallbackSlot = { fn: any; deps: unknown[] };
-type EffectSlot = {
-	fn: () => void | (() => void);
-	deps: unknown[];
-	cleanup: (() => void) | null;
-	ran: boolean;
-};
-
-interface Harness {
-	useState<T>(initial: T): [T, (next: T) => void];
-	useRef<T>(initial: T): { current: T };
-	useCallback<T>(fn: T, deps: unknown[]): T;
-	useEffect(fn: () => void | (() => void), deps: unknown[]): void;
-}
-
-let mockActive: Harness | null = null;
-
-jest.mock('react', () => ({
-	useState: (initial: unknown) => mockActive!.useState(initial),
-	useRef: (initial: unknown) => mockActive!.useRef(initial),
-	useCallback: (fn: any, deps: unknown[]) =>
-		mockActive!.useCallback(fn, deps),
-	useEffect: (fn: any, deps: unknown[]) => mockActive!.useEffect(fn, deps),
-}));
+jest.mock('react', () => require('../../__fixtures__/reactHarness').reactMock);
 
 type Lifecycle = {
 	enabled: boolean;
 	create: (flags: CreateFlags) => Promise<string>;
 	remove: (uuid: string, flags: RemoveFlags) => Promise<boolean>;
 	onError?: null | ((err: unknown) => void);
+	recreateKey?: string;
 };
 
-type Rendered = {
-	uuid: () => null | false | string;
-	triggerCreate: (flags?: CreateFlags) => void;
-	triggerRemove: (flags?: RemoveFlags) => Promise<boolean>;
-	rerender: () => void;
-	unmount: () => void;
-};
-
-const depsChanged = (prev: unknown[], next: unknown[]): boolean =>
-	prev.length !== next.length ||
-	prev.some((value, index) => !Object.is(value, next[index]));
-
-const renderLifecycle = (lifecycle: Lifecycle): Rendered => {
-	const states: StateSlot[] = [];
-	const refs: RefSlot[] = [];
-	const callbacks: CallbackSlot[] = [];
-	const effects: EffectSlot[] = [];
-
-	let cursor = 0;
-	let mounted = true;
-	let renderScheduled = false;
-	let latest: {
-		uuid: null | false | string;
-		triggerCreate: (flags?: CreateFlags) => void;
-		triggerRemove: (flags?: RemoveFlags) => Promise<boolean>;
-	} | null = null;
-
-	const harness: Harness = {
-		useState<T>(initial: T): [T, (next: T) => void] {
-			const index = cursor++;
-			if (states[index] === undefined) {
-				states[index] = {
-					value: initial,
-					setter: (next: unknown) => {
-						if (Object.is(states[index]!.value, next)) {
-							return;
-						}
-						states[index]!.value = next;
-						scheduleRender();
-					},
-				};
-			}
-			return [
-				states[index]!.value as T,
-				states[index]!.setter as (next: T) => void,
-			];
-		},
-		useRef<T>(initial: T): { current: T } {
-			const index = cursor++;
-			if (refs[index] === undefined) {
-				refs[index] = { current: initial };
-			}
-			return refs[index] as { current: T };
-		},
-		useCallback<T>(fn: T, deps: unknown[]): T {
-			const index = cursor++;
-			if (
-				callbacks[index] !== undefined &&
-				!depsChanged(callbacks[index]!.deps, deps)
-			) {
-				return callbacks[index]!.fn as T;
-			}
-			callbacks[index] = { fn, deps };
-			return fn;
-		},
-		useEffect(fn: () => void | (() => void), deps: unknown[]): void {
-			const index = cursor++;
-			if (effects[index] === undefined) {
-				effects[index] = { fn, deps, cleanup: null, ran: false };
-				return;
-			}
-			if (!depsChanged(effects[index]!.deps, deps)) {
-				return;
-			}
-			effects[index] = {
-				fn,
-				deps,
-				cleanup: effects[index]!.cleanup,
-				ran: false,
-			};
-		},
-	};
-
-	const flushEffects = () => {
-		for (let i = 0; i < effects.length; i++) {
-			const effect = effects[i];
-			if (effect === undefined) {
-				continue;
-			}
-			if (!effect.ran) {
-				if (effect.cleanup !== null) {
-					effect.cleanup();
-					effect.cleanup = null;
-				}
-				effect.ran = true;
-				effect.cleanup = effect.fn() ?? null;
-			}
-		}
-	};
-
-	const render = () => {
-		cursor = 0;
-		// The harness deliberately drives the hook from a plain render
-		// function instead of a React component (no renderer available on
-		// React 19) — the rules-of-hooks lint is not applicable here.
-		// eslint-disable-next-line react-hooks/rules-of-hooks
-		latest = useNativeLayerLifecycle(lifecycle);
-		flushEffects();
-	};
-
-	const scheduleRender = () => {
-		if (renderScheduled || !mounted) {
-			return;
-		}
-		renderScheduled = true;
-		Promise.resolve().then(() => {
-			renderScheduled = false;
-			if (mounted) {
-				render();
-			}
-		});
-	};
-
-	mockActive = harness;
-	render();
-
+const renderLifecycle = (
+	lifecycle: Lifecycle,
+	options?: { strictMode?: boolean }
+) => {
+	const rendered = renderHook(
+		(props: Lifecycle) => useNativeLayerLifecycle(props),
+		lifecycle,
+		options
+	);
 	return {
-		uuid: () => latest!.uuid,
-		triggerCreate: (flags?: CreateFlags) => latest!.triggerCreate(flags),
-		triggerRemove: (flags?: RemoveFlags) => latest!.triggerRemove(flags),
-		rerender: render,
-		unmount: () => {
-			mounted = false;
-			for (let i = 0; i < effects.length; i++) {
-				const effect = effects[i];
-				if (effect !== undefined && effect.cleanup !== null) {
-					effect.cleanup();
-					effect.cleanup = null;
-				}
-			}
-		},
+		uuid: () => rendered.result().uuid,
+		triggerCreate: (flags?: CreateFlags) =>
+			rendered.result().triggerCreate(flags),
+		triggerRemove: (flags?: RemoveFlags) =>
+			rendered.result().triggerRemove(flags),
+		result: rendered.result,
+		rerender: rendered.rerender,
+		unmount: rendered.unmount,
 	};
-};
-
-const flushMicrotasks = async (count = 10) => {
-	for (let i = 0; i < count; i++) {
-		await Promise.resolve();
-	}
-};
-
-type Deferred = { resolve: (uuid: string) => void; promise: Promise<string> };
-
-const deferred = (): Deferred => {
-	let resolve!: (uuid: string) => void;
-	const promise = new Promise<string>((r) => {
-		resolve = r;
-	});
-	return { resolve, promise };
 };
 
 // ── Tests ───────────────────────────────────────────────────────────────
@@ -329,5 +167,312 @@ describe('useNativeLayerLifecycle race handling', () => {
 		const second = await rendered.triggerRemove();
 		expect(second).toBe(false);
 		expect(remove).toHaveBeenCalledTimes(1);
+	});
+});
+
+/** Every create call stays open until the test settles it. */
+const setup = (
+	initial: Partial<Lifecycle> = {},
+	options?: { strictMode?: boolean }
+) => {
+	const creates: ReturnType<typeof deferred<string>>[] = [];
+	const create = jest.fn((_flags: CreateFlags) => {
+		const pending = deferred<string>();
+		creates.push(pending);
+		return pending.promise;
+	});
+	const remove = jest.fn(async (_uuid: string, _flags: RemoveFlags) => true);
+	let props: Lifecycle = {
+		enabled: true,
+		recreateKey: 'a',
+		create,
+		remove,
+		...initial,
+	};
+	const rendered = renderLifecycle(props, options);
+	return {
+		...rendered,
+		creates,
+		create,
+		remove,
+		update: async (changed: Partial<Lifecycle>) => {
+			props = { ...props, ...changed };
+			rendered.rerender(props);
+			await flushMicrotasks();
+		},
+		resolve: async (index: number, uuid: string) => {
+			creates[index]!.resolve(uuid);
+			await flushMicrotasks();
+		},
+		reject: async (index: number) => {
+			creates[index]!.reject({ userInfo: { errorMsg: 'no such file' } });
+			await flushMicrotasks();
+		},
+	};
+};
+
+const ON_CREATE = { triggerOnCreate: true, triggerOnChange: false };
+const ON_CHANGE = { triggerOnCreate: false, triggerOnChange: true };
+
+describe('useNativeLayerLifecycle recreateKey', () => {
+	beforeEach(() => {
+		jest.spyOn(console, 'error').mockImplementation(() => {});
+	});
+	afterEach(() => {
+		jest.restoreAllMocks();
+	});
+
+	test('creates once with the same key', async () => {
+		const t = setup();
+		await flushMicrotasks();
+		await t.resolve(0, 'uuid-1');
+		await t.update({ create: jest.fn(t.create), remove: t.remove });
+		expect(t.create).toHaveBeenCalledTimes(1);
+		expect(t.remove).not.toHaveBeenCalled();
+	});
+
+	test('replaces the resource when the key changes', async () => {
+		const t = setup();
+		await t.resolve(0, 'uuid-1');
+		await t.update({ recreateKey: 'b' });
+		expect(t.remove).toHaveBeenCalledWith(
+			'uuid-1',
+			expect.objectContaining({ triggerOnRemove: false })
+		);
+		expect(t.create).toHaveBeenLastCalledWith(
+			expect.objectContaining(ON_CHANGE)
+		);
+		await t.resolve(1, 'uuid-2');
+		expect(t.uuid()).toBe('uuid-2');
+	});
+
+	test('a new key after a failed create creates again, as the first create', async () => {
+		const t = setup();
+		await t.reject(0);
+		await t.update({ recreateKey: 'b' });
+		expect(t.create).toHaveBeenCalledTimes(2);
+		expect(t.create).toHaveBeenLastCalledWith(
+			expect.objectContaining(ON_CREATE)
+		);
+		await t.resolve(1, 'uuid-2');
+		expect(t.uuid()).toBe('uuid-2');
+		expect(t.remove).not.toHaveBeenCalled();
+	});
+
+	test('the last key wins when it changes while loading', async () => {
+		const t = setup();
+		await t.update({ recreateKey: 'b' });
+		await t.update({ recreateKey: 'c' });
+		expect(t.create).toHaveBeenCalledTimes(3);
+		await t.resolve(2, 'uuid-c');
+		await t.resolve(0, 'uuid-a');
+		await t.resolve(1, 'uuid-b');
+		expect(t.uuid()).toBe('uuid-c');
+		expect(t.remove.mock.calls.map(([uuid]) => uuid)).toEqual([
+			'uuid-a',
+			'uuid-b',
+		]);
+	});
+
+	test('the last key wins when it changes while the old resource is removed', async () => {
+		const removal = deferred<boolean>();
+		const t = setup();
+		await t.resolve(0, 'uuid-1');
+		t.remove.mockImplementationOnce(() => removal.promise);
+		await t.update({ recreateKey: 'b' });
+		await t.update({ recreateKey: 'c' });
+		removal.resolve(true);
+		await flushMicrotasks();
+		expect(t.create).toHaveBeenCalledTimes(2);
+		await t.resolve(1, 'uuid-c');
+		expect(t.uuid()).toBe('uuid-c');
+		expect(t.remove).toHaveBeenCalledTimes(1);
+	});
+
+	test('a superseded change create does not fire onRemove', async () => {
+		const t = setup();
+		await t.resolve(0, 'uuid-1');
+		await t.update({ recreateKey: 'b' });
+		await t.update({ recreateKey: 'c' });
+		await t.resolve(1, 'uuid-b');
+		expect(t.remove).toHaveBeenLastCalledWith('uuid-b', {
+			triggerOnRemove: false,
+		});
+	});
+
+	test('a superseded failure is not passed to onError', async () => {
+		const onError = jest.fn();
+		const t = setup({ onError });
+		await t.update({ recreateKey: 'b' });
+		await t.reject(0);
+		expect(onError).not.toHaveBeenCalled();
+		await t.reject(1);
+		expect(onError).toHaveBeenCalledTimes(1);
+	});
+
+	test('a failing create with an inline onError that sets state does not repeat', async () => {
+		const t = setup();
+		const inline = () => {
+			const onError = jest.fn(() => {
+				t.update({ onError: inline() });
+			});
+			return onError;
+		};
+		await t.update({ onError: inline() });
+		await t.reject(0);
+		await t.update({});
+		expect(t.create).toHaveBeenCalledTimes(1);
+		await t.update({ recreateKey: 'b' });
+		await t.reject(1);
+		await t.update({});
+		expect(t.create).toHaveBeenCalledTimes(2);
+	});
+
+	test('calls the newest onError', async () => {
+		const first = jest.fn();
+		const second = jest.fn();
+		const t = setup({ onError: first });
+		await t.update({ onError: second });
+		await t.reject(0);
+		expect(first).not.toHaveBeenCalled();
+		expect(second).toHaveBeenCalledTimes(1);
+	});
+
+	test('triggerCreate and triggerRemove keep their identity', async () => {
+		const t = setup({ onError: () => {} });
+		const { triggerCreate, triggerRemove } = t.result();
+		await t.update({ onError: () => {} });
+		expect(t.result().triggerCreate).toBe(triggerCreate);
+		expect(t.result().triggerRemove).toBe(triggerRemove);
+	});
+
+	test('unmount while loading after a key change removes the late resource', async () => {
+		const t = setup();
+		await t.update({ recreateKey: 'b' });
+		t.unmount();
+		await t.resolve(0, 'uuid-a');
+		await t.resolve(1, 'uuid-b');
+		expect(t.remove.mock.calls.map(([uuid]) => uuid)).toEqual([
+			'uuid-a',
+			'uuid-b',
+		]);
+	});
+
+	test('a key change that disables removes the resource, enabling creates again', async () => {
+		const t = setup();
+		await t.resolve(0, 'uuid-1');
+		await t.update({ enabled: false, recreateKey: '' });
+		expect(t.remove).toHaveBeenCalledTimes(1);
+		expect(t.uuid()).toBeNull();
+		await t.update({ enabled: true, recreateKey: 'b' });
+		expect(t.create).toHaveBeenCalledTimes(2);
+	});
+
+	test('disabling while loading discards the late resource', async () => {
+		const t = setup();
+		await t.update({ enabled: false, recreateKey: '' });
+		await t.resolve(0, 'uuid-a');
+		expect(t.uuid()).toBeNull();
+		expect(t.remove.mock.calls.map(([uuid]) => uuid)).toEqual(['uuid-a']);
+		await t.update({ enabled: true, recreateKey: 'a' });
+		expect(t.create).toHaveBeenCalledTimes(2);
+	});
+
+	test('StrictMode double effects leave one resource', async () => {
+		const onError = jest.fn();
+		const t = setup({ onError }, { strictMode: true });
+		await flushMicrotasks();
+		const count = t.creates.length;
+		for (let i = 0; i < count - 1; i++) {
+			await t.resolve(i, `uuid-${i}`);
+		}
+		await t.resolve(count - 1, 'uuid-last');
+		expect(t.uuid()).toBe('uuid-last');
+		expect(t.remove).toHaveBeenCalledTimes(count - 1);
+		t.unmount();
+		await flushMicrotasks();
+		expect(t.remove).toHaveBeenCalledTimes(count);
+	});
+
+	const removedUuids = (t: ReturnType<typeof setup>) =>
+		t.remove.mock.calls.map(([uuid]) => uuid);
+
+	test('a create that asks isCurrent() is removed without onRemove', async () => {
+		const t = setup();
+		await t.update({ recreateKey: 'b' });
+		expect(t.create.mock.calls[0]![0].isCurrent!()).toBe(false);
+		expect(t.create.mock.calls[1]![0].isCurrent!()).toBe(true);
+		await t.resolve(0, 'uuid-a');
+		expect(t.remove).toHaveBeenLastCalledWith('uuid-a', {
+			triggerOnRemove: false,
+		});
+	});
+
+	test('a failed removal is tried again with the next key change', async () => {
+		const t = setup();
+		await t.resolve(0, 'uuid-1');
+		t.remove.mockResolvedValueOnce(false);
+		await t.update({ recreateKey: 'b' });
+		expect(t.uuid()).toBe('uuid-1');
+		expect(t.create).toHaveBeenCalledTimes(1);
+		expect(t.remove).toHaveBeenCalledTimes(1);
+		await t.update({ recreateKey: 'c' });
+		expect(removedUuids(t)).toEqual(['uuid-1', 'uuid-1']);
+		expect(t.create).toHaveBeenCalledTimes(2);
+	});
+
+	test('a removal that fails after another key change is not lost', async () => {
+		const removal = deferred<boolean>();
+		const t = setup();
+		await t.resolve(0, 'uuid-1');
+		t.remove.mockImplementationOnce(() => removal.promise);
+		await t.update({ recreateKey: 'b' });
+		await t.update({ recreateKey: 'c' });
+		removal.resolve(false);
+		await flushMicrotasks();
+		await t.resolve(1, 'uuid-c');
+		expect(t.uuid()).toBe('uuid-c');
+		t.remove.mockResolvedValue(false);
+		t.unmount();
+		await flushMicrotasks();
+		// Once more, and no more after that failed too.
+		expect(removedUuids(t)).toEqual([
+			'uuid-1',
+			'uuid-c',
+			'uuid-1',
+		]);
+	});
+
+	test('a removal that fails after the unmount is tried once more', async () => {
+		const removal = deferred<boolean>();
+		const t = setup();
+		await t.resolve(0, 'uuid-1');
+		t.remove.mockImplementationOnce(() => removal.promise);
+		t.remove.mockResolvedValue(false);
+		await t.update({ recreateKey: 'b' });
+		t.unmount();
+		removal.resolve(false);
+		await flushMicrotasks();
+		expect(removedUuids(t)).toEqual(['uuid-1', 'uuid-1']);
+		expect(t.create).toHaveBeenCalledTimes(1);
+	});
+
+	test('a create superseded by its own onCreate still gets onRemove', async () => {
+		const t = setup();
+		const create = jest.fn((flags: CreateFlags) =>
+			t.create(flags).then((uuid) => {
+				// onCreate that renders a new key right away, as with flushSync.
+				if (flags.isCurrent!() && uuid === 'uuid-a') {
+					t.update({ recreateKey: 'b' });
+				}
+				return uuid;
+			})
+		);
+		await t.update({ create });
+		await t.update({ recreateKey: 'a2' });
+		await t.resolve(1, 'uuid-a');
+		expect(t.remove).toHaveBeenLastCalledWith('uuid-a', {
+			triggerOnRemove: true,
+		});
 	});
 });

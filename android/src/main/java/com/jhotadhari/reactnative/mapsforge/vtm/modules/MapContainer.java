@@ -61,7 +61,7 @@ public class MapContainer extends NativeMapContainerSpec {
 
 	// Elevation readers keyed by nativeNodeHandle, lazily created by setHgtDirPath.
 	// ConcurrentHashMap — accessed from Native Modules thread (setHgtDirPath, getAltitudeAtPosition),
-	// render thread (getElevationReader), and UI thread (removeElevationReader).
+	// UI thread (getElevationReader, removeElevationReader).
 	private final Map<Integer, ElevationReader> elevationReaders = new ConcurrentHashMap<>();
 
 	private static class PendingAnimateTo {
@@ -738,7 +738,7 @@ public class MapContainer extends NativeMapContainerSpec {
 
 	/**
 	 * Returns the ElevationReader for the given nativeNodeHandle, or null.
-	 * Called from MapFragment.getResponseBase() on the render thread — the
+	 * Called from MapFragment.getResponseBase() on the UI thread — the
 	 * ElevationReader's getElevation() is thread-safe (synchronized LruCache
 	 * access + simple array reads) and cached lookups are sub-millisecond.
 	 */

@@ -262,7 +262,7 @@ public class MapFragment extends Fragment {
 						parent.emitMapEvent( "onMapUpdate", getResponseBase() );
 
 						// Write position directly to reanimated Synchronizable
-						// primitives on the render thread, bypassing the JS
+						// primitives on the UI thread, bypassing the JS
 						// bridge entirely for 60fps overlay tracking.
 						// Guarded so an UnsatisfiedLinkError (native library
 						// not built because reanimated isn't installed) won't

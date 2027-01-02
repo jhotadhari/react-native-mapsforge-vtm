@@ -50,6 +50,9 @@ Under `android/src/main/java/com/jhotadhari/reactnative/mapsforge/vtm/`:
 
 ## Threading model
 
+`LayerZoomBoundsHelper` binds and unbinds its map listeners on the UI thread, one per layer: vtm fires
+map events there, and its `EventDispatcher` is not thread safe.
+
 All mutations to `mapView.map().layers()` (add, remove, reorder) flow through
 `MapMutationQueue.flush()` on the **UI thread** (Main Looper), which delegates the actual
 `layers()` mutation to `LayerStackController` (`removeAll`, `applyPlan` → `reorderMinimalMoves`,
@@ -94,8 +97,8 @@ Three **sanctioned exceptions** bypass the queue:
   `reorderMinimalMoves` (LIS); when the first element of the target order is not in the LIS it
   inserts before the first existing JS-managed layer (not index 0, which would push layers before
   vtm-internal layers like GestureLayer).
-- `MapFragment.bindUpdateListener()` runs on the **render thread** (vtm GL, 60fps) and writes
-  position data to C++ `Synchronizable` primitives via `MapPositionWriter.nativeSetPosition()`
+- The listener of `MapFragment.bindUpdateListener()` runs on the **UI thread**, once per frame
+  (vtm's `Map.prepareFrame()` fires the map events there), and writes position data to C++ `Synchronizable` primitives via `MapPositionWriter.nativeSetPosition()`
   (thread-safe mutex). See `android/src/main/cpp/MapPositionWriter.cpp`.
 - `scheduleUpdate()` (in `LayerManager` + per-type subclasses) coalesces per-entry `updateMap()`
   onto the UI thread via `AtomicBoolean` CAS + `Handler.post`.
@@ -117,7 +120,6 @@ Three **sanctioned exceptions** bypass the queue:
 
 **Read-only / non-layers-mutating on the native-modules thread:**
 - `LayerHelper.getLayer()` / `getLayers()` — reads `MapMutationQueue.getKnownLayers()` (ConcurrentHashMap).
-- `LayerZoomBoundsHelper.removeUpdateListener()` — `mapView.map().events.unbind()`.
 - Marker/Path/Shape entry creation — operates on already-registered shared `Layer` objects
   (adds drawables/markers to `VectorLayer`/`ItemizedLayer`), not on `map.layers()`.
 
@@ -200,9 +202,9 @@ Three executors/threads:
 
 | Thread | Role |
 |---|---|
-| **Render thread** (vtm GL, 60fps) | `MapFragment.getResponseBase()` calls `getElevation(lng, lat, 100)` (100ms-debounced overload — never blocks on I/O). |
+| **UI thread** (map events, once per frame) | `MapFragment.getResponseBase()` calls `getElevation(lng, lat, 100)` (100ms-debounced overload — never blocks on I/O). |
 | **`PRELOAD_EXECUTOR`** (single thread, shared by all readers) | Immediate `preload()` (map + pre-fault a `.hgt`), used by the JS `getAltitudeAtPosition` API (delay=0). |
-| **`DELAYED_PRELOAD_EXECUTOR`** (single-thread scheduled) | Debounced preloads from the render hot-path. |
+| **`DELAYED_PRELOAD_EXECUTOR`** (single-thread scheduled) | Debounced preloads from the per-frame hot path. |
 
 vtm's tile loader threads read the heights for 3D terrain with `getElevationBlocking()`, from a reader of
 their own (`TerrainController.Source`). It loads a missing tile right there, one at a time, so never call
