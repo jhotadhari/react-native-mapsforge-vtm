@@ -226,6 +226,8 @@ const { uuid, triggerCreate, triggerRemove } = useNativeLayerLifecycle({
 **Auto-lifecycle:** The hook auto-creates on mount (when `enabled` is `true`) and
 auto-removes on unmount. Replacing the resource with `recreateKey` fires
 `onChange` (`triggerOnChange`), or `onCreate` when no create has succeeded yet.
+If the new
+create then fails, the old resource is already gone, without `onRemove`.
 Don't use your own effect with `triggerRemove().then(triggerCreate)` for it: that
 does nothing while a create runs or after it failed. The `create` that is running
 keeps the callbacks it was started with. If the component unmounts while `create` is still in-flight,
@@ -665,7 +667,7 @@ const overlay = useMapOverlay({ lat: 51.5, lng: -0.12 }, pos);
 
 // Activate the native shared-value bridge for true zero-bridge 60fps.
 // Without this, position data still flows but goes through the JS bridge
-// (~25fps) instead of directly from the render thread.
+// (~25fps) instead of directly from the UI thread.
 useEffect(() => {
   if (nativeNodeHandle) pos.activateNativeBridge(nativeNodeHandle);
 }, [nativeNodeHandle]);

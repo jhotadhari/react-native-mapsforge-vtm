@@ -7,7 +7,7 @@ import android.util.Log;
  *
  * <p>Map position data (lng, lat, zoom, bearing, tilt, viewport dimensions) is
  * written directly into reanimated {@code Synchronizable} primitives on the
- * vtm render thread, bypassing the JS bridge entirely.  A worklet poller on
+ * UI thread, once per vtm frame, bypassing the JS bridge entirely.  A worklet poller on
  * the UI thread reads those synchronizables each frame and updates ordinary
  * {@code SharedValue} objects, giving overlay consumers true 60fps tracking
  * with zero bridge crossings.
@@ -20,7 +20,7 @@ import android.util.Log;
 public class MapPositionWriter {
 
     private static final String TAG = "MapPositionWriter";
-    // volatile — read from the render thread at 60fps; JMM requires
+    // volatile — read from the UI thread at 60fps; JMM requires
     // visibility guarantee.
     private static volatile boolean libraryLoaded = false;
     private static volatile boolean loadAttempted = false;
@@ -54,7 +54,7 @@ public class MapPositionWriter {
     /**
      * Fast check - returns {@code true} when the native library was
      * loaded successfully.  Safe to call from any thread, including
-     * the render thread (60fps hot path).  Does not attempt a load;
+     * the UI thread (60fps hot path).  Does not attempt a load;
      * call {@link #ensureLibraryLoaded()} first.
      */
     public static boolean isAvailable() {
@@ -78,7 +78,7 @@ public class MapPositionWriter {
     /**
      * Writes position data to the synchronizables for the given view handle.
      * Called from {@code MapFragment.bindUpdateListener()} on every vtm
-     * frame (render thread, 60fps).
+     * frame (UI thread, 60fps).
      *
      * <p>When the synchronizables haven't been bound yet (JS side hasn't
      * called {@code __bindMapPositionSynchronizables}), writes are silently

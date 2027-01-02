@@ -121,7 +121,7 @@ Java_com_jhotadhari_reactnative_mapsforge_vtm_MapPositionWriter_nativeInstallJSI
     try {
     // Install a global function that creates Synchronizable primitives for
     // a given map view handle and returns them to JS.  C++ owns the
-    // synchronizables — the render thread writes to them directly via
+    // synchronizables — the UI thread writes to them directly via
     // nativeSetPosition, and the JS worklet poller reads them via
     // getBlocking().
     auto getSyncFn = facebook::jsi::Function::createFromHostFunction(
@@ -142,7 +142,7 @@ Java_com_jhotadhari_reactnative_mapsforge_vtm_MapPositionWriter_nativeInstallJSI
             // Hold the registry lock only for writer lookup/creation and
             // Synchronizable allocation.  toJSValue() calls into JSI
             // runtime internals — releasing the lock here prevents
-            // blocking the render thread (nativeSetPosition) while the
+            // blocking the UI thread (nativeSetPosition) while the
             // JS runtime is building the return object.
             std::shared_ptr<PositionWriter> writer;
             {
@@ -151,7 +151,7 @@ Java_com_jhotadhari_reactnative_mapsforge_vtm_MapPositionWriter_nativeInstallJSI
                 if (!writer) {
                     // Writer not created yet (createFragment hasn't run).
                     // Create it now so synchronizables are ready when the
-                    // render thread starts writing.
+                    // UI thread starts writing.
                     writer = std::make_shared<PositionWriter>();
                     registry[handle] = writer;
                     LOGD("Created writer lazily for handle %d (createFragment "
@@ -160,7 +160,7 @@ Java_com_jhotadhari_reactnative_mapsforge_vtm_MapPositionWriter_nativeInstallJSI
 
                 // Create Synchronizable instances (one per scalar field).
                 // Each holds an initial value of 0.0 — consumers see zeroes
-                // until the first nativeSetPosition call on the render thread.
+                // until the first nativeSetPosition call on the UI thread.
                 writer->lng = std::make_shared<worklets::Synchronizable>(
                     std::make_shared<worklets::SerializableScalar>(0.0));
                 writer->lat = std::make_shared<worklets::Synchronizable>(

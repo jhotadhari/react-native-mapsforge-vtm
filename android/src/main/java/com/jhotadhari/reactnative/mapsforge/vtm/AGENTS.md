@@ -204,7 +204,7 @@ Three executors/threads:
 |---|---|
 | **UI thread** (map events, once per frame) | `MapFragment.getResponseBase()` calls `getElevation(lng, lat, 100)` (100ms-debounced overload — never blocks on I/O). |
 | **`PRELOAD_EXECUTOR`** (single thread, shared by all readers) | Immediate `preload()` (map + pre-fault a `.hgt`), used by the JS `getAltitudeAtPosition` API (delay=0). |
-| **`DELAYED_PRELOAD_EXECUTOR`** (single-thread scheduled) | Debounced preloads from the render hot-path. |
+| **`DELAYED_PRELOAD_EXECUTOR`** (single-thread scheduled) | Debounced preloads from the per-frame hot path. |
 
 vtm's tile loader threads read the heights for 3D terrain with `getElevationBlocking()`, from a reader of
 their own (`TerrainController.Source`). It loads a missing tile right there, one at a time, so never call

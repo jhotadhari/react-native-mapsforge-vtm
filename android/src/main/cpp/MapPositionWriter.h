@@ -25,7 +25,7 @@ namespace mapsforgevtm {
  *      installed by nativeInstallJSI().
  *      → fills in the synchronizable pointers.
  *   3. MapFragment.bindUpdateListener() calls nativeSetPosition(handle, …)
- *      on every vtm frame (60 fps, render thread).
+ *      on every vtm frame (60 fps, UI thread).
  *      → constructs SerializableScalar values (NO jsi::Runtime needed) and
  *        calls sync->setBlocking(scalar) — thread-safe via std::mutex.
  *   4. Java MapFragment.onDestroy() calls nativeReleaseWriter(handle).
@@ -48,7 +48,7 @@ struct PositionWriter {
 
 // Registry of writers, keyed by nativeNodeHandle (the Android view ID).
 // Protected by registryMutex — writers are created on the UI thread,
-// bound on the JS thread, written on the render thread, and released
+// bound on the JS thread, written on the UI thread, and released
 // on the UI thread.
 extern std::mutex registryMutex;
 extern std::unordered_map<int, std::shared_ptr<PositionWriter>> registry;

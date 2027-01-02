@@ -36,7 +36,7 @@ import java.util.concurrent.TimeUnit;
  * <p>Much thinner than the old {@code HgtReader} (which was a ~530-line copy of
  * mapsforge's {@code HgtCache} + JOSM's {@code SRTMTile} + JOSM's {@code HgtReader}).
  *
- * <p>{@link #getElevation} is safe to call on the render thread at frame rate:
+ * <p>{@link #getElevation} is safe to call on the UI thread at frame rate:
  * on cache hit it does a sub-millisecond grid lookup + bilinear interpolation;
  * on cache miss it kicks off a background load and returns {@code null} — the
  * next call (typically 40ms later from the next map event) hits the cache.
@@ -131,7 +131,7 @@ public class ElevationReader {
      *
      * <p>This method only checks the filename index (built once at
      * construction time) — it does no I/O and is safe to call from any
-     * thread, including the render thread at frame rate.</p>
+     * thread, including the UI thread at frame rate.</p>
      */
     public boolean hasDataFor(double lng, double lat) {
         String filename = tileFilename(lat, lng);
@@ -174,7 +174,7 @@ public class ElevationReader {
      * <p>On cache miss a background load is started after {@code preloadDelayMs}
      * milliseconds.  When {@code preloadDelayMs > 0} and this method is called
      * again for the same tile before the delay expires, the timer resets — this
-     * lets callers on the render hot-path (e.g. {@code getResponseBase}) debounce
+     * lets callers on the per-frame hot path (e.g. {@code getResponseBase}) debounce
      * preloads so that tiles the user quickly pans over are never loaded, while
      * the explicit JS API ({@code getAltitudeAtPosition}) passes 0 for immediate
      * loading.
