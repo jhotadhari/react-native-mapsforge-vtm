@@ -24,7 +24,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   [TerrainCursor](docs/components/terrain-cursor.md).
 - **`recreateKey` of `useNativeLayerLifecycle`** — for extensions: replaces the
   native resource when what is baked into it changes, also when the last create
-  failed or is still running. See
+  failed or is still running. `create` gets `isCurrent()` and `remove` gets
+  `isUnmounted()` for the callbacks. See
   [Extending](docs/advanced/extending.md).
 - **`shadowedClassOrigins` for extensions** — `strip-vtm-classes.gradle` stops
   the build when an extension replaces a vtm class with a copy of another
@@ -93,7 +94,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - **A new file after a failed load was ignored** — `LayerMapsforge`,
   `LayerMBTilesBitmap`, `LayerBitmapTile` and `LayerHillshading` now load a
   changed file, URL or setting also when the last attempt failed or is still
-  running. `onCreate` fires for the first layer that loads.
+  running. `onCreate` fires for the first layer that loads; a load that was
+  replaced meanwhile fires no callbacks.
 - **An inline `onError` created these layers again on every render.**
 - **Taps on a turned or tilted map** — paths and shapes were searched with a
   distance that shrank to almost nothing when the map was turned by 90°.

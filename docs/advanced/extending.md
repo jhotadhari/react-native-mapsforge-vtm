@@ -206,12 +206,14 @@ const { uuid, triggerCreate, triggerRemove } = useNativeLayerLifecycle({
 |---|---|---|
 | `triggerOnCreate` | `true` | Fire the `onCreate` callback on the native side. |
 | `triggerOnChange` | `false` | Fire the `onChange` callback on the native side. |
+| `isCurrent()` | | Passed to `create` by the hook. `false` when a newer create has replaced this one: fire no callbacks, the hook removes the resource without `onRemove`. Ask when the native call resolves. |
 
 `RemoveFlags`:
 
 | Flag | Default | Meaning |
 |---|---|---|
 | `triggerOnRemove` | `true` | Fire the `onRemove` callback on the native side. |
+| `isUnmounted()` | | Passed to `remove` when `recreateKey` replaces a resource (`triggerOnRemove: false`). `true` when the component has unmounted meanwhile: fire `onRemove` then. |
 
 **Return value:**
 

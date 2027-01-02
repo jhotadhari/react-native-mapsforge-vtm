@@ -1,6 +1,6 @@
 /**
- * A minimal emulation of the React hooks, for tests: React 19 has no
- * react-test-renderer. Per-hook slots for useState/useRef/useCallback/
+ * A minimal emulation of the React hooks, for tests without a renderer
+ * (react-test-renderer is deprecated and not a dependency). Per-hook slots for useState/useRef/useCallback/
  * useEffect, renders scheduled by state changes, effect cleanups on unmount.
  *
  * Use it with `jest.mock('react', () => require(...).reactMock)`.

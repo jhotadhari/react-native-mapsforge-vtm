@@ -55,7 +55,7 @@ const LayerBitmapTile = ({
 
 	const { uuid } = useNativeLayerLifecycle({
 		enabled: !!nativeNodeHandle,
-		create: ({ triggerOnCreate, triggerOnChange }) => {
+		create: ({ triggerOnCreate, triggerOnChange, isCurrent }) => {
 			if (!nativeNodeHandle) {
 				return Promise.reject<string>({
 					userInfo: { errorMsg: 'Missing nativeNodeHandle' },
@@ -79,6 +79,10 @@ const LayerBitmapTile = ({
 					cacheDirChild: cacheDirChild.trim(),
 				}),
 			}).then((newUuid) => {
+				// Replaced meanwhile: the hook removes it, and nobody hears of it.
+				if (isCurrent && !isCurrent()) {
+					return newUuid;
+				}
 				triggerOnCreate && onCreate
 					? onCreate({ nativeNodeHandle, uuid: newUuid })
 					: null;
@@ -88,7 +92,7 @@ const LayerBitmapTile = ({
 				return newUuid;
 			});
 		},
-		remove: (currentUuid, { triggerOnRemove }) => {
+		remove: (currentUuid, { triggerOnRemove, isUnmounted }) => {
 			if (!nativeNodeHandle) {
 				return Promise.resolve(false);
 			}
@@ -97,7 +101,7 @@ const LayerBitmapTile = ({
 				uuid: currentUuid,
 			})
 				.then((removedUuid) => {
-					triggerOnRemove && onRemove
+					(triggerOnRemove || isUnmounted?.()) && onRemove
 						? onRemove({ nativeNodeHandle, uuid: removedUuid })
 						: null;
 					return true;

@@ -116,7 +116,7 @@ const LayerHillshading = ({
 
 	const { uuid } = useNativeLayerLifecycle({
 		enabled: !!nativeNodeHandle && !!hgtDirPath,
-		create: ({ triggerOnCreate, triggerOnChange }) => {
+		create: ({ triggerOnCreate, triggerOnChange, isCurrent }) => {
 			if (!nativeNodeHandle || !hgtDirPath) {
 				return Promise.reject<string>({
 					userInfo: {
@@ -157,6 +157,10 @@ const LayerHillshading = ({
 					hgtMemoryCacheMaxMb,
 				}),
 			}).then((newUuid) => {
+				// Replaced meanwhile: the hook removes it, and nobody hears of it.
+				if (isCurrent && !isCurrent()) {
+					return newUuid;
+				}
 				triggerOnCreate && onCreate
 					? onCreate({ nativeNodeHandle, uuid: newUuid })
 					: null;
@@ -166,7 +170,7 @@ const LayerHillshading = ({
 				return newUuid;
 			});
 		},
-		remove: (currentUuid, { triggerOnRemove }) => {
+		remove: (currentUuid, { triggerOnRemove, isUnmounted }) => {
 			if (!nativeNodeHandle) {
 				return Promise.resolve(false);
 			}
@@ -175,7 +179,7 @@ const LayerHillshading = ({
 				uuid: currentUuid,
 			})
 				.then((removedUuid) => {
-					triggerOnRemove && onRemove
+					(triggerOnRemove || isUnmounted?.()) && onRemove
 						? onRemove({ nativeNodeHandle, uuid: removedUuid })
 						: null;
 					return true;

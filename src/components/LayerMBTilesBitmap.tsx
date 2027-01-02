@@ -54,7 +54,7 @@ const LayerMBTilesBitmap = ({
 
 	const { uuid } = useNativeLayerLifecycle({
 		enabled: !!nativeNodeHandle && !!mapFile,
-		create: ({ triggerOnCreate, triggerOnChange }) => {
+		create: ({ triggerOnCreate, triggerOnChange, isCurrent }) => {
 			if (!nativeNodeHandle || !mapFile) {
 				return Promise.reject<string>({
 					userInfo: {
@@ -79,12 +79,16 @@ const LayerMBTilesBitmap = ({
 				...(cacheDirBase && { cacheDirBase: cacheDirBase.trim() }),
 				...(cacheDirChild && { cacheDirChild: cacheDirChild.trim() }),
 			}).then((response: LayerMBTilesBitmapResponse) => {
+				// Replaced meanwhile: the hook removes it, and nobody hears of it.
+				if (isCurrent && !isCurrent()) {
+					return response.uuid;
+				}
 				triggerOnCreate && onCreate ? onCreate(response) : null;
 				triggerOnChange && onChange ? onChange(response) : null;
 				return response.uuid;
 			});
 		},
-		remove: (currentUuid, { triggerOnRemove }) => {
+		remove: (currentUuid, { triggerOnRemove, isUnmounted }) => {
 			if (!nativeNodeHandle) {
 				return Promise.resolve(false);
 			}
@@ -93,7 +97,7 @@ const LayerMBTilesBitmap = ({
 				uuid: currentUuid,
 			})
 				.then((removedUuid) => {
-					triggerOnRemove && onRemove
+					(triggerOnRemove || isUnmounted?.()) && onRemove
 						? onRemove({ nativeNodeHandle, uuid: removedUuid })
 						: null;
 					return true;

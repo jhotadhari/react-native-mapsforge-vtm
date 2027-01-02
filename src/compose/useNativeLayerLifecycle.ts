@@ -12,10 +12,21 @@ import reportNativeError from '../reportNativeError';
 export type CreateFlags = {
 	triggerOnCreate: boolean;
 	triggerOnChange: boolean;
+	/**
+	 * Passed to `create` by the hook: whether no newer create has replaced this one. Ask when the
+	 * native call resolves, and skip the callbacks if not: the hook then removes the resource
+	 * without onRemove. A `create` that never asks gets onRemove for it, as `triggerOnRemove`.
+	 */
+	isCurrent?: () => boolean;
 };
 
 export type RemoveFlags = {
 	triggerOnRemove: boolean;
+	/**
+	 * Passed to `remove` when the hook replaces a resource, with `triggerOnRemove: false`. True when
+	 * the component has unmounted meanwhile: fire onRemove then, nothing else will.
+	 */
+	isUnmounted?: () => boolean;
 };
 
 /**
@@ -54,9 +65,9 @@ const useNativeLayerLifecycle = <TUuid extends string = string>({
 	// `create`/`remove`/`uuid` themselves in their own deps. This matters for `uuid` in
 	// particular: it's read here rather than closed over via deps so that triggerRemove's
 	// identity stays stable across the null -> false -> uuid transitions, instead of changing on
-	// every one of them -- callers (like LayerBitmapTile's recreate-on-prop-change effect) depend
-	// on triggerRemove/triggerCreate identity to know when to actually re-run, and a uuid-churned
-	// identity would make that fire on every creation, not just on a real prop change.
+	// every one of them -- callers with their own recreate effect depend on that identity to know
+	// when to actually re-run, and a uuid-churned identity would make it fire on every creation,
+	// not just on a real prop change.
 	const createRef = useRef(create);
 	createRef.current = create;
 	const removeRef = useRef(remove);
@@ -78,6 +89,8 @@ const useNativeLayerLifecycle = <TUuid extends string = string>({
 	const createdRef = useRef<null | { key?: string }>(null);
 	// Whether a create has ever succeeded: a replacement is a change then.
 	const succeededRef = useRef(false);
+	// Replaced resources whose removal failed. Tried again with the next key change and at unmount.
+	const leftoversRef = useRef(new Set<TUuid>());
 
 	// Tracks whether the component is still mounted so in-flight create
 	// resolutions can detect that the component unmounted before the
@@ -109,8 +122,15 @@ const useNativeLayerLifecycle = <TUuid extends string = string>({
 			createdRef.current = { key: recreateKeyRef.current };
 			uuidRef.current = false;
 			setUuid(false);
+			let asksIfCurrent = false;
 			createRef
-				.current(flags)
+				.current({
+					...flags,
+					isCurrent: () => {
+						asksIfCurrent = true;
+						return gen === createGenRef.current;
+					},
+				})
 				.then((newUuid) => {
 					if (gen !== createGenRef.current || !mountedRef.current) {
 						// Superseded by a newer create cycle, or the
@@ -119,11 +139,15 @@ const useNativeLayerLifecycle = <TUuid extends string = string>({
 						// untracked — remove it so it can't orphan.
 						// onRemove balances the onCreate that create()
 						// fired, and tells an unmounted component's app.
+						// A superseded create that asked isCurrent() fired
+						// nothing, so there is nothing to balance.
 						removeRef
 							.current(newUuid, {
 								triggerOnRemove:
-									flags.triggerOnCreate ||
-									!mountedRef.current,
+									gen === createGenRef.current ||
+									(!asksIfCurrent &&
+										(flags.triggerOnCreate ||
+											!mountedRef.current)),
 							})
 							.catch((err: ErrorBase) => {
 								reportNativeError(err, onErrorRef.current);
@@ -178,9 +202,41 @@ const useNativeLayerLifecycle = <TUuid extends string = string>({
 		[]
 	);
 
+	// Removes a resource that is replaced. If that fails, it stays on the map: keep its uuid.
+	const removeReplaced = useCallback(
+		(oldUuid: TUuid, flags: RemoveFlags): Promise<boolean> =>
+			removeRef
+				.current(oldUuid, {
+					...flags,
+					isUnmounted: () => !mountedRef.current,
+				})
+				.catch((err: ErrorBase) => {
+					reportNativeError(err, onErrorRef.current);
+					return false;
+				}),
+		[]
+	);
+
+	// Once for each call, so a removal that keeps failing doesn't repeat endlessly.
+	const removeLeftovers = useCallback(
+		(flags: RemoveFlags) => {
+			const leftovers = [...leftoversRef.current];
+			leftoversRef.current.clear();
+			leftovers.forEach((oldUuid) => {
+				removeReplaced(oldUuid, flags).then((success) => {
+					if (!success) {
+						leftoversRef.current.add(oldUuid);
+					}
+				});
+			});
+		},
+		[removeReplaced]
+	);
+
 	// Replaces the resource after recreateKey changed, whatever state it is in.
 	const recreate = useCallback(() => {
 		createdRef.current = { key: recreateKeyRef.current };
+		removeLeftovers({ triggerOnRemove: false });
 		// A create that is still running is outdated from now on.
 		const gen = ++createGenRef.current;
 		const flags = {
@@ -204,24 +260,30 @@ const useNativeLayerLifecycle = <TUuid extends string = string>({
 		// Not tracked any more, so that nothing else removes it a second time.
 		uuidRef.current = false;
 		setUuid(false);
-		removeRef
-			.current(currentUuid, { triggerOnRemove: false })
-			.catch((err: ErrorBase) => {
-				reportNativeError(err, onErrorRef.current);
-				return false;
-			})
-			.then((success) => {
-				if (gen !== createGenRef.current || !mountedRef.current) {
-					return;
-				}
+		removeReplaced(currentUuid, { triggerOnRemove: false }).then(
+			(success) => {
+				const isLatest = gen === createGenRef.current;
 				if (success) {
-					createAgain();
-				} else {
+					if (isLatest && mountedRef.current) {
+						createAgain();
+					}
+				} else if (!mountedRef.current) {
+					// The unmount is over, so this is the last chance.
+					removeReplaced(currentUuid, { triggerOnRemove: true });
+				} else if (isLatest) {
+					// Tracked again: the next change or the unmount removes it.
 					uuidRef.current = currentUuid;
 					setUuid(currentUuid);
+				} else {
+					leftoversRef.current.add(currentUuid);
 				}
-			});
-	}, [triggerCreate]);
+			}
+		);
+	}, [
+		triggerCreate,
+		removeReplaced,
+		removeLeftovers,
+	]);
 
 	// Create whenever we become eligible to. This effect legitimately needs to re-run on every
 	// `uuid` transition (that's how it notices "nothing exists yet, and we can now create it"),
@@ -271,8 +333,9 @@ const useNativeLayerLifecycle = <TUuid extends string = string>({
 	useEffect(() => {
 		return () => {
 			triggerRemoveRef.current({ triggerOnRemove: true });
+			removeLeftovers({ triggerOnRemove: true });
 		};
-	}, []);
+	}, [removeLeftovers]);
 
 	return { uuid, triggerCreate, triggerRemove };
 };

@@ -235,10 +235,13 @@ describe('useNativeLayerLifecycle recreateKey', () => {
 		const t = setup();
 		await t.resolve(0, 'uuid-1');
 		await t.update({ recreateKey: 'b' });
-		expect(t.remove).toHaveBeenCalledWith('uuid-1', {
-			triggerOnRemove: false,
-		});
-		expect(t.create).toHaveBeenLastCalledWith(ON_CHANGE);
+		expect(t.remove).toHaveBeenCalledWith(
+			'uuid-1',
+			expect.objectContaining({ triggerOnRemove: false })
+		);
+		expect(t.create).toHaveBeenLastCalledWith(
+			expect.objectContaining(ON_CHANGE)
+		);
 		await t.resolve(1, 'uuid-2');
 		expect(t.uuid()).toBe('uuid-2');
 	});
@@ -248,7 +251,9 @@ describe('useNativeLayerLifecycle recreateKey', () => {
 		await t.reject(0);
 		await t.update({ recreateKey: 'b' });
 		expect(t.create).toHaveBeenCalledTimes(2);
-		expect(t.create).toHaveBeenLastCalledWith(ON_CREATE);
+		expect(t.create).toHaveBeenLastCalledWith(
+			expect.objectContaining(ON_CREATE)
+		);
 		await t.resolve(1, 'uuid-2');
 		expect(t.uuid()).toBe('uuid-2');
 		expect(t.remove).not.toHaveBeenCalled();
@@ -387,5 +392,68 @@ describe('useNativeLayerLifecycle recreateKey', () => {
 		t.unmount();
 		await flushMicrotasks();
 		expect(t.remove).toHaveBeenCalledTimes(count);
+	});
+
+	const removedUuids = (t: ReturnType<typeof setup>) =>
+		t.remove.mock.calls.map(([uuid]) => uuid);
+
+	test('a create that asks isCurrent() is removed without onRemove', async () => {
+		const t = setup();
+		await t.update({ recreateKey: 'b' });
+		expect(t.create.mock.calls[0]![0].isCurrent!()).toBe(false);
+		expect(t.create.mock.calls[1]![0].isCurrent!()).toBe(true);
+		await t.resolve(0, 'uuid-a');
+		expect(t.remove).toHaveBeenLastCalledWith('uuid-a', {
+			triggerOnRemove: false,
+		});
+	});
+
+	test('a failed removal is tried again with the next key change', async () => {
+		const t = setup();
+		await t.resolve(0, 'uuid-1');
+		t.remove.mockResolvedValueOnce(false);
+		await t.update({ recreateKey: 'b' });
+		expect(t.uuid()).toBe('uuid-1');
+		expect(t.create).toHaveBeenCalledTimes(1);
+		expect(t.remove).toHaveBeenCalledTimes(1);
+		await t.update({ recreateKey: 'c' });
+		expect(removedUuids(t)).toEqual(['uuid-1', 'uuid-1']);
+		expect(t.create).toHaveBeenCalledTimes(2);
+	});
+
+	test('a removal that fails after another key change is not lost', async () => {
+		const removal = deferred<boolean>();
+		const t = setup();
+		await t.resolve(0, 'uuid-1');
+		t.remove.mockImplementationOnce(() => removal.promise);
+		await t.update({ recreateKey: 'b' });
+		await t.update({ recreateKey: 'c' });
+		removal.resolve(false);
+		await flushMicrotasks();
+		await t.resolve(1, 'uuid-c');
+		expect(t.uuid()).toBe('uuid-c');
+		t.remove.mockResolvedValue(false);
+		t.unmount();
+		await flushMicrotasks();
+		// Once more, and no more after that failed too.
+		expect(removedUuids(t)).toEqual([
+			'uuid-1',
+			'uuid-c',
+			'uuid-1',
+		]);
+	});
+
+	test('a removal that fails after the unmount is tried once more', async () => {
+		const removal = deferred<boolean>();
+		const t = setup();
+		await t.resolve(0, 'uuid-1');
+		t.remove.mockImplementationOnce(() => removal.promise);
+		t.remove.mockResolvedValue(false);
+		await t.update({ recreateKey: 'b' });
+		t.unmount();
+		removal.resolve(false);
+		await flushMicrotasks();
+		expect(removedUuids(t)).toEqual(['uuid-1', 'uuid-1']);
+		expect(t.create).toHaveBeenCalledTimes(1);
 	});
 });

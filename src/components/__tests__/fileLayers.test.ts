@@ -188,4 +188,54 @@ describe.each(layers)('$name', ({ component, module, prop, response }) => {
 		expect(onChange).toHaveBeenCalledTimes(1);
 		expect(stale).not.toHaveBeenCalled();
 	});
+
+	const events = () => {
+		const log: string[] = [];
+		const handler = (name: string) => (e: { uuid: string }) => {
+			log.push(`${name} ${e.uuid}`);
+		};
+		return {
+			log,
+			handlers: {
+				onCreate: handler('create'),
+				onChange: handler('change'),
+				onRemove: handler('remove'),
+			},
+		};
+	};
+
+	test('tells nothing about a load that was replaced', async () => {
+		const { log, handlers } = events();
+		const update = mount({ [prop]: '/a', ...handlers });
+		await update({ [prop]: '/b' });
+		await settle(0, 'uuid-a');
+		await settle(1, 'uuid-b');
+		expect(log).toEqual(['create uuid-b']);
+		await update({ [prop]: '/c' });
+		await update({ [prop]: '/d' });
+		await settle(2, 'uuid-c');
+		await settle(3, 'uuid-d');
+		expect(log).toEqual(['create uuid-b', 'change uuid-d']);
+		expect(native.removeLayer).toHaveBeenCalledTimes(3);
+	});
+
+	test('fires onRemove once when unmounted during a replacement', async () => {
+		const { log, handlers } = events();
+		const rendered = renderHook(
+			component as unknown as (p: Record<string, unknown>) => unknown,
+			{ [prop]: '/a', ...handlers }
+		);
+		await flushMicrotasks();
+		await settle(0, 'uuid-a');
+		const removal = deferred<string>();
+		native.removeLayer.mockImplementationOnce(() => removal.promise);
+		rendered.rerender({ [prop]: '/b', ...handlers });
+		await flushMicrotasks();
+		rendered.unmount();
+		removal.resolve('uuid-a');
+		await flushMicrotasks();
+		expect(log).toEqual(['create uuid-a', 'remove uuid-a']);
+		expect(native.removeLayer).toHaveBeenCalledTimes(1);
+		expect(native.createLayer).toHaveBeenCalledTimes(1);
+	});
 });
