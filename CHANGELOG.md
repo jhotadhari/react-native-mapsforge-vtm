@@ -22,6 +22,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - **`TerrainCursor`** — lays any React content on the 3D terrain at the center
   of the map. It follows the shape of the ground without lagging behind. See
   [TerrainCursor](docs/components/terrain-cursor.md).
+- **`recreateKey` of `useNativeLayerLifecycle`** — for extensions: replaces the
+  native resource when what is baked into it changes, also when the last create
+  failed or is still running. See
+  [Extending](docs/advanced/extending.md).
 - **`shadowedClassOrigins` for extensions** — `strip-vtm-classes.gradle` stops
   the build when an extension replaces a vtm class with a copy of another
   version, or doesn't say which version it copied.
@@ -86,6 +90,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - **Battery: leaving the app while the map moves** — the movement was calculated
   again and again in the background. It ends when the app is opened again.
 - **Memory: layers outside of their enabled zoom levels** no longer load tiles.
+- **A new file after a failed load was ignored** — `LayerMapsforge`,
+  `LayerMBTilesBitmap`, `LayerBitmapTile` and `LayerHillshading` now load a
+  changed file, URL or setting also when the last attempt failed or is still
+  running. `onCreate` fires for the first layer that loads.
+- **An inline `onError` created these layers again on every render.**
 - **Taps on a turned or tilted map** — paths and shapes were searched with a
   distance that shrank to almost nothing when the map was turned by 90°.
 - **`computeViewportBbox` / `useViewportBbox` on a tilted map** — the box was

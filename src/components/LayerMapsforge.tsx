@@ -15,6 +15,7 @@ import type { ErrorBase, ResponseBase } from '../types';
 import useLayerAnchor from '../compose/useLayerAnchor';
 import useSceneUuidBinding from '../compose/useSceneUuidBinding';
 import useNativeLayerLifecycle from '../compose/useNativeLayerLifecycle';
+import useLatestCallback from '../compose/useLatestCallback';
 import reportNativeError from '../reportNativeError';
 import MapHandleContext from '../context/MapHandleContext';
 import ReindexScope from './ReindexScope';
@@ -127,18 +128,33 @@ const LayerMapsforge = ({
 	labelsOrder,
 	enabledZoomMin,
 	enabledZoomMax,
-	onCreate,
-	onRemove,
-	onChange,
-	onError,
+	onCreate: onCreateProp,
+	onRemove: onRemoveProp,
+	onChange: onChangeProp,
+	onError: onErrorProp,
 }: LayerMapsforgeProps) => {
 	const { nativeNodeHandle } = useContext(MapHandleContext);
+	const onCreate = useLatestCallback(onCreateProp);
+	const onRemove = useLatestCallback(onRemoveProp);
+	const onChange = useLatestCallback(onChangeProp);
+	const onError = useLatestCallback(onErrorProp);
 
 	const { uid: anchorUid, element: anchorElement } = useLayerAnchor({
 		kind: 'layer',
 	});
 
-	const { uuid, triggerCreate, triggerRemove } = useNativeLayerLifecycle({
+	// Baked in at construction, so a change needs a new native layer. By value:
+	// see recreateKey of the hook.
+	const renderOverlaysKey =
+		renderOverlays && renderOverlays.length ? renderOverlays.join(',') : '';
+	const recreateKey = JSON.stringify([
+		mapFile,
+		renderTheme,
+		renderStyle,
+		renderOverlaysKey,
+	]);
+
+	const { uuid } = useNativeLayerLifecycle({
 		enabled: !!nativeNodeHandle && !!mapFile,
 		create: ({ triggerOnCreate, triggerOnChange }) => {
 			if (!nativeNodeHandle || !mapFile) {
@@ -191,6 +207,7 @@ const LayerMapsforge = ({
 				});
 		},
 		onError,
+		recreateKey,
 	});
 
 	useSceneUuidBinding(anchorUid, uuid);
@@ -217,31 +234,6 @@ const LayerMapsforge = ({
 		nativeNodeHandle,
 		uuid,
 		onError,
-	]);
-
-	// mapFile/renderTheme/renderStyle/renderOverlays are baked into the tile source/theme at
-	// construction time, so changing any of them requires a full teardown + recreate (same
-	// remove-then-recreate pattern as LayerHillshading/LayerMBTilesBitmap). The buildings/labels
-	// sub-layers below are rendered conditionally on this layer's own uuid, so they tear down and
-	// recreate themselves automatically when this does -- no separate coordination needed.
-	const renderOverlaysKey =
-		renderOverlays && renderOverlays.length ? renderOverlays.join(',') : '';
-	useEffect(() => {
-		triggerRemove({ triggerOnRemove: false }).then((success) => {
-			if (success) {
-				triggerCreate({
-					triggerOnCreate: false,
-					triggerOnChange: true,
-				});
-			}
-		});
-	}, [
-		mapFile,
-		renderTheme,
-		renderStyle,
-		renderOverlaysKey,
-		triggerRemove,
-		triggerCreate,
 	]);
 
 	return (

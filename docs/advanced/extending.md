@@ -172,16 +172,17 @@ The scene model and presenter. Advanced extensions that need to read the
 committed plan (`scene.plan()`) or schedule a walk (`sync.scheduleWalk()`) use
 these directly.
 
-#### `useNativeLayerLifecycle({ enabled, create, remove, onError? })` — hook
+#### `useNativeLayerLifecycle({ enabled, create, remove, onError?, recreateKey? })` — hook
 
 State machine: `null → false → uuid`. The hook handles mount/create, prop-change
-re-creation, unmount cleanup, and error reporting.
+re-creation (`recreateKey`), unmount cleanup, and error reporting.
 
 ```tsx
 const { uuid, triggerCreate, triggerRemove } = useNativeLayerLifecycle({
-  enabled: true,
+  enabled: !!mapFile,
+  recreateKey: JSON.stringify([mapFile]),
   create: async (flags) => {
-    const { uuid } = await MyModule.createLayer({ nativeNodeHandle });
+    const { uuid } = await MyModule.createLayer({ nativeNodeHandle, mapFile });
     return uuid;
   },
   remove: async (uuid, flags) => {
@@ -196,7 +197,8 @@ const { uuid, triggerCreate, triggerRemove } = useNativeLayerLifecycle({
 | `enabled` | `boolean` | Gates whether `create` is attempted. While `false`, `uuid` stays `null`. Flipping back to `true` re-attempts creation. |
 | `create` | `(flags: CreateFlags) => Promise<TUuid>` | Calls the native create method and returns the new UUID string. |
 | `remove` | `(uuid: TUuid, flags: RemoveFlags) => Promise<boolean>` | Calls the native remove method. Return `true` on success. |
-| `onError` | `null \| ((err: ErrorBase) => void)` (optional) | Error handler. When omitted, errors are reported via `reportNativeError`. |
+| `onError` | `null \| ((err: ErrorBase) => void)` (optional) | Error handler, called with the errors of `create` and `remove`. The latest one is called; it may be written inline. |
+| `recreateKey` | `string` (optional) | Everything that is baked into the native resource, as one string. When it changes, the resource is removed and created again, also when the last create failed or is still running; the last value wins. |
 
 `CreateFlags`:
 
@@ -220,7 +222,11 @@ const { uuid, triggerCreate, triggerRemove } = useNativeLayerLifecycle({
 | `triggerRemove` | `(flags?: RemoveFlags) => Promise<boolean>` | Manually trigger removal (defaults: `triggerOnRemove: true`). Returns `Promise<boolean>` — `false` if no UUID exists. Stable identity. |
 
 **Auto-lifecycle:** The hook auto-creates on mount (when `enabled` is `true`) and
-auto-removes on unmount. If the component unmounts while `create` is still in-flight,
+auto-removes on unmount. Replacing the resource with `recreateKey` fires
+`onChange` (`triggerOnChange`), or `onCreate` when no create has succeeded yet.
+Don't use your own effect with `triggerRemove().then(triggerCreate)` for it: that
+does nothing while a create runs or after it failed. The `create` that is running
+keeps the callbacks it was started with. If the component unmounts while `create` is still in-flight,
 the newly-created resource is immediately removed to balance the lifecycle.
 
 ### Core library extensibility hooks (Java)
