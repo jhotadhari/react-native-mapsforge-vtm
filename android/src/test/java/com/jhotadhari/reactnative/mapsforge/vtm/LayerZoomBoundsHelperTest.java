@@ -27,6 +27,7 @@ import java.util.Map;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.CALLS_REAL_METHODS;
@@ -211,22 +212,9 @@ public class LayerZoomBoundsHelperTest {
 
     @Test
     public void twoLayers_keepTheirOwnLimits_alsoAfterOneIsRemoved() throws Exception {
-        org.oscim.map.Map map = mock(org.oscim.map.Map.class);
-        EventDispatcher<org.oscim.map.Map.UpdateListener, MapPosition> events =
-            new EventDispatcher<org.oscim.map.Map.UpdateListener, MapPosition>() {
-                @Override
-                public void tell(org.oscim.map.Map.UpdateListener listener, Event event, MapPosition position) {
-                    listener.onMapEvent(event, position);
-                }
-            };
-        // A final field, which a mock leaves empty.
-        Field eventsField = org.oscim.map.Map.class.getField("events");
-        eventsField.setAccessible(true);
-        eventsField.set(map, events);
-
-        MapPosition position = new MapPosition();
-        position.setZoomLevel(10);
-        when(map.getMapPosition()).thenReturn(position);
+        MapPosition position = new MapPosition().setZoomLevel(10);
+        org.oscim.map.Map map = mockMapAtZoom(position);
+        EventDispatcher<org.oscim.map.Map.UpdateListener, MapPosition> events = map.events;
         MapView mapView = mock(MapView.class);
         when(mapView.map()).thenReturn(map);
 
@@ -235,12 +223,7 @@ public class LayerZoomBoundsHelperTest {
         Map<String, Layer> layers = new HashMap<>();
         layers.put("low", low);
         layers.put("high", high);
-        LayerZoomBoundsHelper helper = new LayerZoomBoundsHelper(mockModule, mockReactContext) {
-            @Override
-            public Map<String, Layer> getLayers(int nativeNodeHandle) {
-                return layers;
-            }
-        };
+        LayerZoomBoundsHelper helper = helperWithLayers(layers);
 
         try (MockedStatic<Utils> utils = mockStatic(Utils.class, CALLS_REAL_METHODS)) {
             utils.when(() -> Utils.getMapView(mockReactContext, 1)).thenReturn(mapView);
@@ -267,5 +250,55 @@ public class LayerZoomBoundsHelperTest {
             verify(low).setEnabled(true);
             verify(high, never()).setEnabled(false);
         }
+    }
+
+    @Test
+    public void updateUpdateListener_bindsOnTheUiThread() throws Exception {
+        org.oscim.map.Map map = mockMapAtZoom(new MapPosition().setZoomLevel(10));
+        MapView mapView = mock(MapView.class);
+        when(mapView.map()).thenReturn(map);
+        Layer layer = mock(Layer.class);
+        Map<String, Layer> layers = new HashMap<>();
+        layers.put("layer", layer);
+        LayerZoomBoundsHelper helper = helperWithLayers(layers);
+
+        try (MockedStatic<Utils> utils = mockStatic(Utils.class, CALLS_REAL_METHODS)) {
+            utils.when(() -> Utils.getMapView(mockReactContext, 1)).thenReturn(mapView);
+
+            helper.updateUpdateListener(1, "layer", 5, 12);
+            // Nothing is bound or applied before the looper runs.
+            map.events.fire(org.oscim.map.Map.POSITION_EVENT, map.getMapPosition());
+            verify(layer, never()).setEnabled(anyBoolean());
+
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
+            verify(layer).setEnabled(true);
+        }
+    }
+
+    /** A map that hands events to its listeners. */
+    private org.oscim.map.Map mockMapAtZoom(MapPosition position) throws Exception {
+        org.oscim.map.Map map = mock(org.oscim.map.Map.class);
+        EventDispatcher<org.oscim.map.Map.UpdateListener, MapPosition> events =
+            new EventDispatcher<org.oscim.map.Map.UpdateListener, MapPosition>() {
+                @Override
+                public void tell(org.oscim.map.Map.UpdateListener listener, Event event, MapPosition mapPosition) {
+                    listener.onMapEvent(event, mapPosition);
+                }
+            };
+        // A final field, which a mock leaves empty.
+        Field eventsField = org.oscim.map.Map.class.getField("events");
+        eventsField.setAccessible(true);
+        eventsField.set(map, events);
+        when(map.getMapPosition()).thenReturn(position);
+        return map;
+    }
+
+    private LayerZoomBoundsHelper helperWithLayers(Map<String, Layer> layers) {
+        return new LayerZoomBoundsHelper(mockModule, mockReactContext) {
+            @Override
+            public Map<String, Layer> getLayers(int nativeNodeHandle) {
+                return layers;
+            }
+        };
     }
 }

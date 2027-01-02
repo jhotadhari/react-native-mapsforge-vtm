@@ -214,7 +214,7 @@ leading/trailing runs — skipped on abort and capped by `interpolateMaxGapMeter
 
 Secondary entry point (`package.json` `exports`) providing `useMapPosition()`, `useMapOverlay()`,
 `toScreenPosition()` / `fromScreenPosition()`. `useMapPosition()` is optional (gated by
-`peerDependenciesMeta` on `react-native-reanimated`). With `activateNativeBridge(handle)`, the render
+`peerDependenciesMeta` on `react-native-reanimated`). With `activateNativeBridge(handle)`, the UI
 thread writes position data directly into C++ `Synchronizable` primitives via
 `MapPositionWriter.nativeSetPosition()` — zero bridge crossings.
 

@@ -71,8 +71,9 @@ public class LayerZoomBoundsHelper extends LayerHelper {
 	}
 
 	// vtm fires map events on the UI thread and its EventDispatcher is not thread safe, so
-	// listeners are bound and unbound there. Posted tasks keep their order: a listener is
-	// gone before a removal that was requested after it takes the layer off the map.
+	// listeners are bound and unbound there. Posted tasks run in the order they were posted.
+	// The removal of a layer can still run first, when MapMutationQueue had posted its flush
+	// already: the listener then calls setEnabled() on a removed layer, which does no harm.
 
 	public void removeUpdateListener( int nativeNodeHandle, String uuid ) {
 		UiThreadUtil.runOnUiThread( () -> unbindUpdateListener( nativeNodeHandle, uuid ) );

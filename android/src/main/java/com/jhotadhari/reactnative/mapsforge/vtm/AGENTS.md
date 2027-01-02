@@ -97,8 +97,8 @@ Three **sanctioned exceptions** bypass the queue:
   `reorderMinimalMoves` (LIS); when the first element of the target order is not in the LIS it
   inserts before the first existing JS-managed layer (not index 0, which would push layers before
   vtm-internal layers like GestureLayer).
-- `MapFragment.bindUpdateListener()` runs on the **render thread** (vtm GL, 60fps) and writes
-  position data to C++ `Synchronizable` primitives via `MapPositionWriter.nativeSetPosition()`
+- The listener of `MapFragment.bindUpdateListener()` runs on the **UI thread**, once per frame
+  (vtm's `Map.prepareFrame()` fires the map events there), and writes position data to C++ `Synchronizable` primitives via `MapPositionWriter.nativeSetPosition()`
   (thread-safe mutex). See `android/src/main/cpp/MapPositionWriter.cpp`.
 - `scheduleUpdate()` (in `LayerManager` + per-type subclasses) coalesces per-entry `updateMap()`
   onto the UI thread via `AtomicBoolean` CAS + `Handler.post`.
@@ -202,7 +202,7 @@ Three executors/threads:
 
 | Thread | Role |
 |---|---|
-| **Render thread** (vtm GL, 60fps) | `MapFragment.getResponseBase()` calls `getElevation(lng, lat, 100)` (100ms-debounced overload — never blocks on I/O). |
+| **UI thread** (map events, once per frame) | `MapFragment.getResponseBase()` calls `getElevation(lng, lat, 100)` (100ms-debounced overload — never blocks on I/O). |
 | **`PRELOAD_EXECUTOR`** (single thread, shared by all readers) | Immediate `preload()` (map + pre-fault a `.hgt`), used by the JS `getAltitudeAtPosition` API (delay=0). |
 | **`DELAYED_PRELOAD_EXECUTOR`** (single-thread scheduled) | Debounced preloads from the render hot-path. |
 
