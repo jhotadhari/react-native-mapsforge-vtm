@@ -456,4 +456,23 @@ describe('useNativeLayerLifecycle recreateKey', () => {
 		expect(removedUuids(t)).toEqual(['uuid-1', 'uuid-1']);
 		expect(t.create).toHaveBeenCalledTimes(1);
 	});
+
+	test('a create superseded by its own onCreate still gets onRemove', async () => {
+		const t = setup();
+		const create = jest.fn((flags: CreateFlags) =>
+			t.create(flags).then((uuid) => {
+				// onCreate that renders a new key right away, as with flushSync.
+				if (flags.isCurrent!() && uuid === 'uuid-a') {
+					t.update({ recreateKey: 'b' });
+				}
+				return uuid;
+			})
+		);
+		await t.update({ create });
+		await t.update({ recreateKey: 'a2' });
+		await t.resolve(1, 'uuid-a');
+		expect(t.remove).toHaveBeenLastCalledWith('uuid-a', {
+			triggerOnRemove: true,
+		});
+	});
 });

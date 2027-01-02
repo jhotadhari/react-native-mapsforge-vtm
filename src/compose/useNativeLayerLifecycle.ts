@@ -122,13 +122,14 @@ const useNativeLayerLifecycle = <TUuid extends string = string>({
 			createdRef.current = { key: recreateKeyRef.current };
 			uuidRef.current = false;
 			setUuid(false);
-			let asksIfCurrent = false;
+			// What create() was told last: false, and it fired no callbacks.
+			let toldCurrent: boolean | undefined;
 			createRef
 				.current({
 					...flags,
 					isCurrent: () => {
-						asksIfCurrent = true;
-						return gen === createGenRef.current;
+						toldCurrent = gen === createGenRef.current;
+						return toldCurrent;
 					},
 				})
 				.then((newUuid) => {
@@ -139,13 +140,13 @@ const useNativeLayerLifecycle = <TUuid extends string = string>({
 						// untracked — remove it so it can't orphan.
 						// onRemove balances the onCreate that create()
 						// fired, and tells an unmounted component's app.
-						// A superseded create that asked isCurrent() fired
+						// A create that was told that it is superseded fired
 						// nothing, so there is nothing to balance.
 						removeRef
 							.current(newUuid, {
 								triggerOnRemove:
 									gen === createGenRef.current ||
-									(!asksIfCurrent &&
+									(toldCurrent !== false &&
 										(flags.triggerOnCreate ||
 											!mountedRef.current)),
 							})
