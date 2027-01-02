@@ -4,15 +4,23 @@ import com.facebook.react.bridge.Promise;
 import com.facebook.react.bridge.ReactApplicationContext;
 import com.facebook.react.bridge.ReactContextBaseJavaModule;
 import com.facebook.react.bridge.ReadableMap;
+import android.os.Looper;
 
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
+import org.mockito.MockedStatic;
+import org.oscim.android.MapView;
+import org.oscim.core.MapPosition;
+import org.oscim.event.Event;
+import org.oscim.event.EventDispatcher;
 import org.oscim.layers.Layer;
 import org.robolectric.RobolectricTestRunner;
+import org.robolectric.Shadows;
 import org.robolectric.annotation.Config;
 
+import java.lang.reflect.Field;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -21,7 +29,10 @@ import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.CALLS_REAL_METHODS;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -192,5 +203,69 @@ public class LayerZoomBoundsHelperTest {
         // The method should handle this gracefully.
         helper.removeUpdateListener(99999, "some-uuid");
         // No exception means success.
+    }
+
+    // ------------------------------------------------------------------
+    // Two layers of one helper
+    // ------------------------------------------------------------------
+
+    @Test
+    public void twoLayers_keepTheirOwnLimits_alsoAfterOneIsRemoved() throws Exception {
+        org.oscim.map.Map map = mock(org.oscim.map.Map.class);
+        EventDispatcher<org.oscim.map.Map.UpdateListener, MapPosition> events =
+            new EventDispatcher<org.oscim.map.Map.UpdateListener, MapPosition>() {
+                @Override
+                public void tell(org.oscim.map.Map.UpdateListener listener, Event event, MapPosition position) {
+                    listener.onMapEvent(event, position);
+                }
+            };
+        // A final field, which a mock leaves empty.
+        Field eventsField = org.oscim.map.Map.class.getField("events");
+        eventsField.setAccessible(true);
+        eventsField.set(map, events);
+
+        MapPosition position = new MapPosition();
+        position.setZoomLevel(10);
+        when(map.getMapPosition()).thenReturn(position);
+        MapView mapView = mock(MapView.class);
+        when(mapView.map()).thenReturn(map);
+
+        Layer low = mock(Layer.class);
+        Layer high = mock(Layer.class);
+        Map<String, Layer> layers = new HashMap<>();
+        layers.put("low", low);
+        layers.put("high", high);
+        LayerZoomBoundsHelper helper = new LayerZoomBoundsHelper(mockModule, mockReactContext) {
+            @Override
+            public Map<String, Layer> getLayers(int nativeNodeHandle) {
+                return layers;
+            }
+        };
+
+        try (MockedStatic<Utils> utils = mockStatic(Utils.class, CALLS_REAL_METHODS)) {
+            utils.when(() -> Utils.getMapView(mockReactContext, 1)).thenReturn(mapView);
+
+            helper.updateUpdateListener(1, "low", 5, 12);
+            helper.updateUpdateListener(1, "high", 13, 18);
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
+
+            // Applied right away, at the current zoom level.
+            verify(low).setEnabled(true);
+            verify(high).setEnabled(false);
+
+            clearInvocations(low, high);
+            position.setZoomLevel(15);
+            events.fire(org.oscim.map.Map.POSITION_EVENT, position);
+            verify(low).setEnabled(false);
+            verify(high).setEnabled(true);
+
+            helper.removeUpdateListener(1, "high");
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
+            clearInvocations(low, high);
+            position.setZoomLevel(8);
+            events.fire(org.oscim.map.Map.POSITION_EVENT, position);
+            verify(low).setEnabled(true);
+            verify(high, never()).setEnabled(false);
+        }
     }
 }

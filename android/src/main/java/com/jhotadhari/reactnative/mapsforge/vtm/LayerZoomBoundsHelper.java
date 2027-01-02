@@ -4,6 +4,7 @@ import com.facebook.react.bridge.Promise;
 import com.facebook.react.bridge.ReactApplicationContext;
 import com.facebook.react.bridge.ReactContextBaseJavaModule;
 import com.facebook.react.bridge.ReadableMap;
+import com.facebook.react.bridge.UiThreadUtil;
 
 import org.oscim.android.MapView;
 import org.oscim.core.MapPosition;
@@ -11,12 +12,16 @@ import org.oscim.event.Event;
 import org.oscim.layers.Layer;
 import org.oscim.map.Map;
 
-import java.util.concurrent.ConcurrentHashMap;
+import java.lang.ref.WeakReference;
+import java.util.HashMap;
 
 public class LayerZoomBoundsHelper extends LayerHelper {
 
-	/** By uuid of the layer: a module has one helper for all its layers. */
-	private final java.util.Map<String, Map.UpdateListener> updateListeners = new ConcurrentHashMap<>();
+	/**
+	 * By uuid of the layer: a module has one helper for all its layers, on all maps.
+	 * Only used on the UI thread.
+	 */
+	private final java.util.Map<String, Map.UpdateListener> updateListeners = new HashMap<>();
 
 	public LayerZoomBoundsHelper( ReactContextBaseJavaModule module, ReactApplicationContext reactContext ) {
 		super( module, reactContext );
@@ -65,13 +70,12 @@ public class LayerZoomBoundsHelper extends LayerHelper {
 		layer.setEnabled( zoomLevel <= enabledZoomMax && zoomLevel >= enabledZoomMin );
 	}
 
+	// vtm fires map events on the UI thread and its EventDispatcher is not thread safe, so
+	// listeners are bound and unbound there. Posted tasks keep their order: a listener is
+	// gone before a removal that was requested after it takes the layer off the map.
+
 	public void removeUpdateListener( int nativeNodeHandle, String uuid ) {
-		Map.UpdateListener updateListener = updateListeners.remove( uuid );
-		MapView mapView = Utils.getMapView( reactContext, nativeNodeHandle );
-		// Without a map view the map is gone, and its listeners with it.
-		if ( null != mapView && null != updateListener ) {
-			mapView.map().events.unbind( updateListener );
-		}
+		UiThreadUtil.runOnUiThread( () -> unbindUpdateListener( nativeNodeHandle, uuid ) );
 	}
 
 	public void updateUpdateListener(
@@ -80,16 +84,39 @@ public class LayerZoomBoundsHelper extends LayerHelper {
 		int enabledZoomMin,
 		int enabledZoomMax
 	) {
+		UiThreadUtil.runOnUiThread( () -> bindUpdateListener( nativeNodeHandle, uuid, enabledZoomMin, enabledZoomMax ) );
+	}
+
+	private void unbindUpdateListener( int nativeNodeHandle, String uuid ) {
+		Map.UpdateListener updateListener = updateListeners.remove( uuid );
+		MapView mapView = Utils.getMapView( reactContext, nativeNodeHandle );
+		// Without a map view the map is gone, and its listeners with it.
+		if ( null != mapView && null != updateListener ) {
+			mapView.map().events.unbind( updateListener );
+		}
+	}
+
+	private void bindUpdateListener(
+		int nativeNodeHandle,
+		String uuid,
+		int enabledZoomMin,
+		int enabledZoomMax
+	) {
 		MapView mapView = Utils.getMapView( reactContext, nativeNodeHandle );
 		if ( null == mapView ) { return; }
 
-		removeUpdateListener( nativeNodeHandle, uuid );
+		unbindUpdateListener( nativeNodeHandle, uuid );
 		Layer layer = getLayers( nativeNodeHandle ).get( uuid );
 		if ( null == layer ) { return; }
 
+		// Weak: when a map goes away without its layers being removed, this entry stays, but
+		// must not keep the layer, and with it the map and its view.
+		WeakReference<Layer> layerRef = new WeakReference<>( layer );
 		Map.UpdateListener updateListener = new Map.UpdateListener() {
 			@Override
 			public void onMapEvent( Event e, MapPosition mapPosition ) {
+				Layer layer = layerRef.get();
+				if ( null == layer ) { return; }
 				updateEnabled( layer, enabledZoomMin, enabledZoomMax, mapPosition.getZoomLevel() );
 			}
 		};

@@ -49,6 +49,7 @@ import java.io.InputStream;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 @ReactModule( name = LayerMapsforge.NAME )
 public class LayerMapsforge extends NativeLayerMapsforgeSpec {
@@ -57,16 +58,16 @@ public class LayerMapsforge extends NativeLayerMapsforgeSpec {
 
 	// Main vector tile layer, buildings sub-layer, and labels sub-layer are each their own
 	// independent native Layer with their own uuid -- not bundled into an org.oscim.layers.GroupLayer
-	// (see AGENTS.md). Each needs its own LayerZoomBoundsHelper, since that helper only tracks a
-	// single zoom-change listener per instance.
+	// (see AGENTS.md). Each role has its own LayerZoomBoundsHelper.
 	private final LayerZoomBoundsHelper layerHelper;
 	private final LayerZoomBoundsHelper buildingLayerHelper;
 	private final LayerZoomBoundsHelper labelLayerHelper;
 
 	// Routes the single generic updateEnabledZoomMinMax/removeLayer-style calls to whichever of the
 	// three helpers above actually owns a given uuid -- the params arriving from JS carry only a
-	// uuid, not which role created it.
-	private final Map<String, LayerZoomBoundsHelper> helpersByUuid = new HashMap<>();
+	// uuid, not which role created it. Written on the UI thread when a layer was added, read on the
+	// native modules thread.
+	private final Map<String, LayerZoomBoundsHelper> helpersByUuid = new ConcurrentHashMap<>();
 
 	public LayerMapsforge( ReactApplicationContext reactContext ) {
 		super( reactContext );

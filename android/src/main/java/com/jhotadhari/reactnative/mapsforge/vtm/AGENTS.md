@@ -50,6 +50,9 @@ Under `android/src/main/java/com/jhotadhari/reactnative/mapsforge/vtm/`:
 
 ## Threading model
 
+`LayerZoomBoundsHelper` binds and unbinds its map listeners on the UI thread, one per layer: vtm fires
+map events there, and its `EventDispatcher` is not thread safe.
+
 All mutations to `mapView.map().layers()` (add, remove, reorder) flow through
 `MapMutationQueue.flush()` on the **UI thread** (Main Looper), which delegates the actual
 `layers()` mutation to `LayerStackController` (`removeAll`, `applyPlan` → `reorderMinimalMoves`,
@@ -117,7 +120,6 @@ Three **sanctioned exceptions** bypass the queue:
 
 **Read-only / non-layers-mutating on the native-modules thread:**
 - `LayerHelper.getLayer()` / `getLayers()` — reads `MapMutationQueue.getKnownLayers()` (ConcurrentHashMap).
-- `LayerZoomBoundsHelper.removeUpdateListener()` — `mapView.map().events.unbind()`.
 - Marker/Path/Shape entry creation — operates on already-registered shared `Layer` objects
   (adds drawables/markers to `VectorLayer`/`ItemizedLayer`), not on `map.layers()`.
 
